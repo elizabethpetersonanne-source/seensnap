@@ -113,6 +113,34 @@ def test_evidence_workers_finish_before_database_merges(db, monkeypatch):
     assert all(t.metadata_raw.get("_discovery_evidence_at") for t in titles)
 
 
+def test_failed_first_page_leaves_no_cursor_and_retry_recovers(db, monkeypatch):
+    import httpx
+    import pytest
+    from fastapi import HTTPException
+    from sqlalchemy import func, select
+    from app.models.discovery import DiscoverySession
+    user = owner(db); uid = user.id
+    monkeypatch.setattr(settings, "tmdb_api_key", "")
+    monkeypatch.setattr(feed, "private_sources", lambda *a: ([], []))
+    def offline(*args):
+        assert not db.in_transaction()
+        raise httpx.ConnectError("offline")
+    monkeypatch.setattr(feed, "catalog_page", offline)
+    with pytest.raises(HTTPException) as failure:
+        feed.get_feed(db, uid, preferred_type="movie")
+    assert failure.value.status_code == 503
+    assert db.scalar(select(func.count(DiscoverySession.id))) == 0
+    def catalog(kind, band, page, *args):
+        return {"rows": [{"id": 10 + band, "media_type": kind, "title": f"Film {band}",
+            "release_date": f"{(2020, 2010, 2000, 1960)[band]}-01-01",
+            "poster_path": "/poster.jpg", "overview": "Story", "genre_ids": []}], "done": True}
+    monkeypatch.setattr(feed, "catalog_page", catalog)
+    result = feed.get_feed(db, uid, preferred_type="movie")
+    assert result["status"] == "ready"
+    assert result["items"]
+    assert db.scalar(select(func.count(DiscoverySession.id))) == 1
+
+
 def test_public_discover_cache_is_region_and_media_scoped(db, monkeypatch):
     collections._public_source_payload.cache_clear()
     calls = []

@@ -579,6 +579,7 @@ def fetch_popular_titles(
     seen_tmdb_ids: set[tuple[str, int]] = set()
     exclude_set = exclude_title_ids or set()
     wanted_genre_lower = genre_filter.strip().lower() if genre_filter else None
+    from app.db.read_phases import finish_read_phase
     # Oct-18 brief §4: respect media type at the TMDB endpoint level.
     # If a type filter is set we only hit the corresponding /popular
     # endpoint rather than fetching both and silently mixing.
@@ -594,7 +595,6 @@ def fetch_popular_titles(
                 if len(hydrated) >= limit:
                     break
                 if release_connection:
-                    from app.db.read_phases import finish_read_phase
                     finish_read_phase(db)
                 requested_genre = wanted_genre_lower
                 params = {"language": "en-US", "page": page, "include_adult": "false"}

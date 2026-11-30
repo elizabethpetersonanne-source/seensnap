@@ -9,7 +9,7 @@ import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import HTTPException
@@ -196,12 +196,13 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
             raise HTTPException(status_code=409, detail={"error": "reset_feed", "message": "This feed cursor is out of date."})
     else:
         kinds = ["movie"] if preferred_type == "movie" else ["tv"] if preferred_type == "show" else ["movie", "tv"]
-        session = DiscoverySession(user_id=user_id, fingerprint=fp, state={
+        # Keep an initial session transient until its first response is ready.
+        # Metadata phases commit independently; a provider failure must not
+        # leave an orphan cursor that the caller never received.
+        session = DiscoverySession(id=uuid4(), version=0, user_id=user_id, fingerprint=fp, state={
             "as_of": now.date().isoformat(), "pending": [], "served": [], "counts": [0, 0, 0, 0],
             "sources": {f"{kind}:{band}": {"page": 1, "done": False, "cap": False} for kind in kinds for band in range(4)},
         })
-        db.add(session)
-        db.flush()
     expected_version = session.version
     session_id = session.id
     state = json.loads(json.dumps(session.state))
@@ -425,9 +426,13 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
     # Only serialize the short cursor update, never external I/O. Concurrent
     # retries may prepare in parallel; the loser replays the committed winner
     # instead of advancing the cursor twice or replacing its pending titles.
-    session = db.scalar(select(DiscoverySession).where(
-        DiscoverySession.id == session_id, DiscoverySession.user_id == user_id,
-    ).with_for_update().execution_options(populate_existing=True))
+    if cursor:
+        session = db.scalar(select(DiscoverySession).where(
+            DiscoverySession.id == session_id, DiscoverySession.user_id == user_id,
+        ).with_for_update().execution_options(populate_existing=True))
+    else:
+        db.add(session)
+        db.flush()
     if session is None:
         db.rollback()
         raise HTTPException(409, detail={"error": "reset_feed", "message": "Refresh these picks to continue."})

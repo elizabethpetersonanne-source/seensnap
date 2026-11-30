@@ -573,6 +573,7 @@ export default function DiscoverScreen() {
 
   async function loadConciergeBackdrop() {
     if (!sessionToken) return;
+    const scope = sessionToken;
     try {
       // Oct-27 spec CON-01: owner's highest-ranked MOVIE from Ranked
       // Favorites. Concierge follow-up chunk F: resolve across the
@@ -581,6 +582,7 @@ export default function DiscoverScreen() {
       // film at #42.
       type RankedResp = { items: { title_id: string; title: string; poster_url: string | null; media_type: string; backdrop_url?: string | null }[] };
       const res = await apiRequest<RankedResp>("/me/favorites/ranked?limit=500", { token: sessionToken });
+      if (accountScopeRef.current !== scope) return;
       const topMovie = (res.items ?? []).find((it) => it.media_type === "movie");
       if (topMovie) {
         // Prefer high-res backdrop; fall back to poster.
@@ -592,22 +594,25 @@ export default function DiscoverScreen() {
       }
     } catch {
       // Honest unavailable: dark background, no fake backdrop.
-      setConciergeBackdropUri(null);
+      if (accountScopeRef.current === scope) setConciergeBackdropUri(null);
     }
   }
+
+  useFocusEffect(
+    useCallback(() => { void loadTrending(); }, [sessionToken, trendingMedia])
+  );
 
   useFocusEffect(
     useCallback(() => {
       setIsFocused(true);
       // Only request modules this screen actually renders. The old unified
       // feed built several unused rails and competed with For You on first load.
-      void loadTrending();
       void loadNowInTheaters();
       void loadConciergeBackdrop();
       void getRecentSearches().then(setRecentSearches);
       trackEvent("discover_viewed", {});
       return () => setIsFocused(false);
-    }, [sessionToken, trendingMedia])
+    }, [sessionToken])
   );
 
   // ── Search ────────────────────────────────────────────────────────────────

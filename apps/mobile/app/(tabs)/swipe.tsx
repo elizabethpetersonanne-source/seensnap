@@ -249,6 +249,7 @@ export default function SwipeTab() {
     if (categoryFilter.media_type) params.set("preferred_type", categoryFilter.media_type);
     if (categoryFilter.genre) params.set("genre", categoryFilter.genre);
     // Subscription preferences are secondary UI data, never a gate on cards.
+    setPreferredServices([]);
     void apiRequest<PreferencesResponse>("/me/preferences", { token: sessionToken })
       .then(preferences => {
         if (generation === generationRef.current) setPreferredServices(preferences.connected_streaming_services ?? []);
