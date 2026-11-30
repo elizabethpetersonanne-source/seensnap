@@ -180,6 +180,20 @@ def probe(url):
             for route, method in REQUIRED_ROUTES.items():
                 require(method in data.get("paths", {}).get(route, {}),
                         f"New API route is missing: {method.upper()} {route}")
+    # A process-only health response can pass while the SQL pool is exhausted.
+    # This existing route performs a real primary-key lookup without auth,
+    # provider calls, mutations, or returning any account data.
+    from urllib.error import HTTPError
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(url.rstrip("/") +
+                "/api/v1/titles/00000000-0000-0000-0000-000000000000?enrich=false&include_related=false", timeout=12):
+            raise RuntimeError("Unexpected success for missing-title database probe.")
+    except HTTPError as error:
+        with error:
+            require(error.code == 404 and json.load(error) == {"detail": "Title not found"},
+                    "Candidate failed the real database read check.")
+    require(time.monotonic() - started < 12, "Candidate database read exceeded 12 seconds.")
 
 
 def build_image(build, image_repo, image_tag):

@@ -1,5 +1,5 @@
 from sqlalchemy import create_engine
-from sqlalchemy.engine import URL, make_url
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
@@ -41,6 +41,11 @@ def _make_engine():
         # Cloud Run instances are ephemeral; a small pool is right.
         engine_kwargs["pool_size"] = 5
         engine_kwargs["max_overflow"] = 5
+        # A saturated pool must not leave every screen waiting the default
+        # thirty seconds. Keep the connection budget unchanged.
+        engine_kwargs["pool_timeout"] = 5
+    if url.get_backend_name() == "postgresql":
+        engine_kwargs["connect_args"] = {"connect_timeout": 5}
 
     return create_engine(url, **engine_kwargs)
 

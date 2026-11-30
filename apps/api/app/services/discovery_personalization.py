@@ -115,7 +115,7 @@ def fetch_evidence(kind, tmdb_id):
     return dict(data, media_type=kind)
 
 
-def enrich_evidence(db, titles, region, *, limit):
+def enrich_evidence(db, titles, region, *, limit, release_connection=False):
     """At most one bounded worker wave; SQL stays on the request thread.
 
 Negative provider lookups are cached too. Missing appended data is not proof
@@ -135,11 +135,20 @@ of no availability and never overwrites a prior positive provider check.
         meta = title.metadata_raw or {}
         title.metadata_raw = {**meta, "_discovery_evidence_attempts": {**meta.get("_discovery_evidence_attempts", {}), region: now}}
     failed = 0
+    if release_connection:
+        from app.db.read_phases import finish_read_phase
+        finish_read_phase(db)
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = [(title, pool.submit(copy_context().run, fetch_evidence, "tv" if title.content_type == "series" else "movie", title.tmdb_id)) for title in work]
+        # Collect every HTTP result before beginning another SQL transaction.
+        results = []
         for title, future in futures:
             try:
-                raw = future.result()
+                results.append((title, future.result()))
+            except (httpx.HTTPError, TmdbConfigurationError, ConciergeDeadlineExceeded, ValueError, TypeError):
+                failed += 1
+        for title, raw in results:
+            try:
                 # Partial merge preserves images and other independently cached data.
                 _upsert_title_from_tmdb_result(db, raw)
                 meta = dict(title.metadata_raw or {})

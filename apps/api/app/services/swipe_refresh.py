@@ -6,6 +6,7 @@ ledger on read, so a stopped Cloud Run instance cannot lose a taste update.
 """
 from datetime import datetime, timezone
 import logging
+from threading import BoundedSemaphore
 from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 from app.db.session import engine
@@ -22,7 +23,24 @@ def newer_discovery(db, user_id, updated_at):
     ).limit(1)) is not None
 
 
+_refresh_capacity = BoundedSemaphore(1)
+
+
 def refresh_after_swipe(user_id):
+    # Rapid swipes can outlive HTTP concurrency limits as background tasks.
+    # Bound best-effort recomputation before it even checks out a connection;
+    # durable ledger/read repair still covers skipped work and other instances.
+    if not _refresh_capacity.acquire(blocking=False):
+        return
+    try:
+        _refresh_after_swipe(user_id)
+    except Exception as error:
+        logging.getLogger("seensnap.swipe").warning("derived_refresh_failed type=%s", type(error).__name__)
+    finally:
+        _refresh_capacity.release()
+
+
+def _refresh_after_swipe(user_id):
     # Use a separate connection/session, never the request's closing Session.
     # A session-level advisory lock survives the legacy builders' commits.
     # Overlapping tasks skip instead of tying up the request pool waiting.

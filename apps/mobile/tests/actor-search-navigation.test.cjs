@@ -11,6 +11,10 @@ const { act } = React;
 
 async function renderSearch(file, extraResults = {}) {
   const navigation = [], titleRequests = [], timers = new Map();
+  const apiCalls = [], refreshGate = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,
+    '../src/lib/refresh-gate.ts'), 'utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,
+    {exports:refreshGate});
   let timerId = 0, keyboardDismissals = 0;
   const actor = { entity_type: 'person', entity_id: '31', title: 'Tom Hanks',
     subtitle: 'Acting', route: '/person/31', source: 'tmdb' };
@@ -36,8 +40,9 @@ async function renderSearch(file, extraResults = {}) {
     '@/constants/theme': { colors: {}, fonts: {}, radii: {}, rules: {}, spacing: {} },
     '@/lib/countries': { COUNTRIES: [] },
     '@/lib/auth': { useAuth: () => ({ sessionToken: 'test' }) },
-    '@/lib/api': { apiRequest: async url => url.startsWith('/search/global') ? results
-      : url.startsWith('/titles/trending') ? [] : { items: [], display_label: '' } },
+    '@/lib/refresh-gate': refreshGate,
+    '@/lib/api': { apiRequest: async url => { apiCalls.push(url); return url.startsWith('/search/global') ? results
+      : url.startsWith('/titles/trending') ? [] : { items: [], display_label: '' }; } },
     '@/lib/use-for-you': { useForYou: () => ({ items: [], loading: false }) },
     '@/lib/entitlement': { useEntitlement: () => null },
     '@/lib/backdrop-pool': { useCyclingBackdrop: () => null },
@@ -72,10 +77,18 @@ async function renderSearch(file, extraResults = {}) {
     assert.ok(row, `Visible result: ${title}`);
     await act(async () => row.props.onPress());
   };
-  return { screen, input, pressResult, navigation, titleRequests,
+  return { screen, input, pressResult, navigation, titleRequests, apiCalls,
     keyboardDismissals: () => keyboardDismissals,
     close: () => act(async () => screen.unmount()) };
 }
+
+test('Discover requests each visible public rail only once on initial focus', async () => {
+  const view = await renderSearch('app/(tabs)/index.tsx');
+  try {
+    assert.equal(view.apiCalls.filter(p => p.startsWith('/discover/trending')).length, 1);
+    assert.equal(view.apiCalls.filter(p => p.startsWith('/discover/now-in-theaters')).length, 1);
+  } finally { await view.close(); }
+});
 
 for (const peopleTab of [false, true]) {
   test(`Discover ${peopleTab ? 'People' : 'All'} result opens the actor and retains the search`, async () => {

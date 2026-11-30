@@ -3,6 +3,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
 import { router } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createRefreshGate } from "@/lib/refresh-gate";
 import {
   ActivityIndicator,
   Animated,
@@ -502,6 +503,12 @@ export default function DiscoverScreen() {
 
   const trendingRequest = useRef(0);
   const theaterRequest = useRef(0);
+  const sourceRefresh = useRef(createRefreshGate());
+  const theaterRefresh = useRef(createRefreshGate());
+  // This screen retains only the selected media's rows. Do not treat another
+  // media's recent request as a cached result when toggling back.
+  useEffect(() => { sourceRefresh.current.clear(); }, [sessionToken, trendingMedia]);
+  useEffect(() => { theaterRefresh.current.clear(); }, [sessionToken]);
   const sourceScope = `${sessionToken}|${trendingMedia}`;
   const sourceScopeRef = useRef(sourceScope); sourceScopeRef.current = sourceScope;
   const accountScopeRef = useRef(sessionToken); accountScopeRef.current = sessionToken;
@@ -512,8 +519,11 @@ export default function DiscoverScreen() {
   }
 
   const [trendingError, setTrendingError] = useState<string | null>(null);
-  async function loadTrending(mediaOverride?: "movie" | "tv") {
+  async function loadTrending(mediaOverride?: "movie" | "tv", force = false) {
     if (!sessionToken) return;
+    const finish = sourceRefresh.current.start(`trending:${sourceScope}`, 60000, force);
+    if (!finish) return;
+    let success = false;
     const request = ++trendingRequest.current, scope = sourceScope;
     setTrendingLoading(true); setTrendingError(null);
     try {
@@ -525,10 +535,11 @@ export default function DiscoverScreen() {
         `/discover/trending?limit=12&media_type=${media === "movie" ? "movie" : "tv"}`,
         { token: sessionToken },
       );
-      if (request === trendingRequest.current && sourceScopeRef.current === scope) setTrending(result);
+      if (request === trendingRequest.current && sourceScopeRef.current === scope) { setTrending(result); success = true; }
     } catch {
       if (request === trendingRequest.current && sourceScopeRef.current === scope) setTrendingError("Couldn’t load trending titles. Please retry.");
     } finally {
+      finish(success);
       if (request === trendingRequest.current && sourceScopeRef.current === scope) setTrendingLoading(false);
     }
   }
@@ -536,17 +547,12 @@ export default function DiscoverScreen() {
   // DISC01: when the Trending toggle flips, refetch server-filtered
   // trending so the carousel actually swaps media types instead of
   // filtering client-side on a 12-item mixed pool.
-  useEffect(() => {
+  async function loadNowInTheaters(force = false) {
     if (!sessionToken) return;
-    setTrendingLoading(true);
-    void loadTrending(trendingMedia);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trendingMedia, sessionToken]);
-
-  async function loadNowInTheaters() {
-    if (!sessionToken) return;
+    const finish = theaterRefresh.current.start(`theaters:${sessionToken}`, 60000, force);
+    if (!finish) return;
+    let success = false;
     const request = ++theaterRequest.current, scope = sessionToken;
-    setNowInTheatersItems([]);
     setNowInTheatersLoading(true);
     setNowInTheatersError(null);
     try {
@@ -556,15 +562,18 @@ export default function DiscoverScreen() {
       if (request !== theaterRequest.current || accountScopeRef.current !== scope) return;
       setNowInTheatersItems(result.items ?? []);
       setTheaterRegion(result.display_label.split("·").pop()?.trim() ?? null);
+      success = true;
     } catch (err) {
       if (request === theaterRequest.current && accountScopeRef.current === scope) setNowInTheatersError("Could not load now in theaters. Please retry.");
     } finally {
+      finish(success);
       if (request === theaterRequest.current && accountScopeRef.current === scope) setNowInTheatersLoading(false);
     }
   }
 
   async function loadConciergeBackdrop() {
     if (!sessionToken) return;
+    const scope = sessionToken;
     try {
       // Oct-27 spec CON-01: owner's highest-ranked MOVIE from Ranked
       // Favorites. Concierge follow-up chunk F: resolve across the
@@ -573,6 +582,7 @@ export default function DiscoverScreen() {
       // film at #42.
       type RankedResp = { items: { title_id: string; title: string; poster_url: string | null; media_type: string; backdrop_url?: string | null }[] };
       const res = await apiRequest<RankedResp>("/me/favorites/ranked?limit=500", { token: sessionToken });
+      if (accountScopeRef.current !== scope) return;
       const topMovie = (res.items ?? []).find((it) => it.media_type === "movie");
       if (topMovie) {
         // Prefer high-res backdrop; fall back to poster.
@@ -584,16 +594,19 @@ export default function DiscoverScreen() {
       }
     } catch {
       // Honest unavailable: dark background, no fake backdrop.
-      setConciergeBackdropUri(null);
+      if (accountScopeRef.current === scope) setConciergeBackdropUri(null);
     }
   }
+
+  useFocusEffect(
+    useCallback(() => { void loadTrending(); }, [sessionToken, trendingMedia])
+  );
 
   useFocusEffect(
     useCallback(() => {
       setIsFocused(true);
       // Only request modules this screen actually renders. The old unified
       // feed built several unused rails and competed with For You on first load.
-      void loadTrending();
       void loadNowInTheaters();
       void loadConciergeBackdrop();
       void getRecentSearches().then(setRecentSearches);
@@ -1137,7 +1150,7 @@ export default function DiscoverScreen() {
               <Text style={styles.coldStartBody}>
                 Try the other media type or retry below.
               </Text>
-              <Pressable accessibilityRole="button" onPress={() => void loadTrending()} style={{minHeight:44,justifyContent:"center"}}><Text style={{color:colors.accent}}>Retry trending</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => void loadTrending(undefined, true)} style={{minHeight:44,justifyContent:"center"}}><Text style={{color:colors.accent}}>Retry trending</Text></Pressable>
               <View style={{ alignSelf: "flex-end" }}>
                 <MediaToggle value={trendingMedia} onChange={setTrendingMedia} />
               </View>
@@ -1172,7 +1185,7 @@ export default function DiscoverScreen() {
               <Text style={styles.coldStartBody}>
                 {nowInTheatersError ?? "No theater listings are available for your region right now."}
               </Text>
-              <Pressable accessibilityRole="button" onPress={() => void loadNowInTheaters()} style={{minHeight:44,justifyContent:"center"}}><Text style={{color:colors.accent}}>Retry theaters</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => void loadNowInTheaters(true)} style={{minHeight:44,justifyContent:"center"}}><Text style={{color:colors.accent}}>Retry theaters</Text></Pressable>
             </View>
           )}
 

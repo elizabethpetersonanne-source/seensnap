@@ -36,32 +36,44 @@ def region_for(db, user_id):
     return ((profile.country_code if profile else None) or "US").upper()
 
 
-def prepare_evidence(db, rows, *, seeds=(), negatives=(), anchors=(), region="US", limit=32, metadata=True):
+def prepare_evidence(db, rows, *, seeds=(), negatives=(), anchors=(), region="US", limit=32, metadata=True, release_connection=False):
     # Prefer the explicit similarity anchor, then diverse current owner evidence.
     work = list(dict.fromkeys([*anchors[:4], *seeds[:6], *negatives[:2], *rows]))[:min(limit, 32)]
     if not work:
         return []
     if metadata and settings.tmdb_api_key:
-        personal.enrich_evidence(db, work, region, limit=len(work))
+        personal.enrich_evidence(db, work, region, limit=len(work), release_connection=release_connection)
+    if release_connection:
+        from app.db.read_phases import finish_read_phase
+        finish_read_phase(db)
     viewing_style.enrich_styles(work, limit=len(work))
     db.flush()
     return work
 
 
-def retrieve_personal(db, scorer, seeds, state, *, preferred_type=None, genre=None, region="US"):
+def retrieve_personal(db, scorer, seeds, state, *, preferred_type=None, genre=None, region="US", release_connection=False):
     """Four owner-title sources and two trait sources; never fetch an entire catalog."""
     if not seeds or not settings.tmdb_api_key:
         return [], {}
     jobs = personal.plan_sources(scorer, seeds, state, preferred_type, genre)
     now = datetime.now(timezone.utc)
+    if release_connection:
+        from app.db.read_phases import finish_read_phase
+        finish_read_phase(db)
     with ThreadPoolExecutor(max_workers=6) as executor:
         futures = [(job, executor.submit(copy_context().run, personal.fetch_source,
                     job, genre, region, "all", date.today())) for job in jobs]
+        results = []
         for job, future in futures:
             try:
-                personal.ingest_source(db, job, future.result(), state, now, region, "all")
+                results.append((job, future.result()))
             except (httpx.HTTPError, TmdbConfigurationError, ConciergeDeadlineExceeded, ValueError, TypeError):
                 continue  # Local evidence still works when a source is unavailable.
+        for job, result in results:
+            try:
+                personal.ingest_source(db, job, result, state, now, region, "all")
+            except (ValueError, TypeError):
+                continue
     origins = dict(list(state.get("taste_waiting", {}).items())[:personal.MAX_WAITING])
     rows = list(db.scalars(select(ContentTitle).where(ContentTitle.id.in_([UUID(key) for key in origins]))))
     return rows, origins
@@ -110,7 +122,7 @@ def similarity_unknown(source, candidate):
                     if key.startswith("style:")}) < 2 for features in (source, candidate))
 
 
-def order_personal(rows, scorer, *, relevance=None):
+def order_personal(rows, scorer, *, relevance=None, limit=None):
     """Quality first. Diversity only among equally relevant, similarly fitting titles.
 
     Concierge relevance is an exact first key; diversity cannot override a
@@ -120,7 +132,7 @@ def order_personal(rows, scorer, *, relevance=None):
     scores = {t.id: scorer.score(t) for t in rows}
     links = {t.id: scorer.reasons.connection(t, scorer.candidate_features[t.id]) for t in rows}
     selected, anchors, franchises = [], Counter(), Counter()
-    while remaining:
+    while remaining and (limit is None or len(selected) < limit):
         if relevance is not None:
             best_relevance = max(relevance[t.id] for t in remaining)
             choices = [t for t in remaining if relevance[t.id] == best_relevance]

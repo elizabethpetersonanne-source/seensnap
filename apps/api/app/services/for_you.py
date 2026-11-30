@@ -92,16 +92,16 @@ def for_you_recommendations(
         try:
             with request_runtime("for-you-evidence", seconds=18):
                 if settings.tmdb_api_key:
-                    taste.personal.enrich_evidence(db, [*seeds, *negatives], region, limit=8)
+                    taste.personal.enrich_evidence(db, [*seeds, *negatives], region, limit=8, release_connection=True)
                 preliminary = scorer_for_user(db, user_id, pool)
                 related, origins = taste.retrieve_personal(db, preliminary, seeds, source_state,
-                    preferred_type=preferred_type, genre=genre, region=region)
+                    preferred_type=preferred_type, genre=genre, region=region, release_connection=True)
                 # Apply exactly the same media/genre/release/exclusion rules to new sources.
                 related = list(db.scalars(query.where(ContentTitle.id.in_([t.id for t in related]))))
                 pool = list({t.id: t for t in [*related, *pool]}.values())
                 preliminary = scorer_for_user(db, user_id, pool)
                 prospects = taste.inspection_order(pool, origins, preliminary)
-                taste.prepare_evidence(db, prospects, seeds=seeds, negatives=negatives, region=region)
+                taste.prepare_evidence(db, prospects, seeds=seeds, negatives=negatives, region=region, release_connection=True)
         except (ConciergeDeadlineExceeded, TmdbConfigurationError, httpx.HTTPError):
             # Optional network enrichment must not discard confirmed local
             # candidates. They are still ranked by current personal evidence.
@@ -111,11 +111,14 @@ def for_you_recommendations(
     # cold start waits for one bounded page of the requested TMDB media.
     if not pool:
         try:
+            from app.db.read_phases import finish_read_phase
+            finish_read_phase(db)
             extras = fetch_popular_titles(
                 db,
                 limit=max(20, limit),
                 max_pages=1,
                 timeout_seconds=4,
+                release_connection=True,
                 media_type_filter=preferred_type,
                 genre_filter=genre,
                 exclude_title_ids=excluded | {t.id for t in pool},
@@ -144,14 +147,20 @@ def for_you_recommendations(
             db.delete(row)
     db.add(DiscoverySession(user_id=user_id, fingerprint=fingerprint,
         state={"candidate_ids": [str(t.id) for t in pool], "scope": scope}))
+    # Serialize before commit expires ORM rows. Otherwise hundreds of cached
+    # titles are fetched again one-by-one just to compute the response.
+    result = _results(db, user_id, pool, limit, offset, all_candidates)
     db.commit()
-    return _results(db, user_id, pool, limit, offset, all_candidates)
+    return result
 
 
 def _results(db, user_id, pool, limit, offset, all_candidates):
     from app.api.routes.titles import _to_title_response
     scorer = scorer_for_user(db, user_id, pool)
-    pool, scores = taste.order_personal(pool, scorer)
+    # Greedy composition has a stable prefix. Home needs only its visible
+    # slice; sorting every remaining candidate adds quadratic CPU work.
+    pool, scores = taste.order_personal(pool, scorer,
+        limit=None if all_candidates or not scorer.evidence else offset + limit)
     if not scorer.evidence:
         pool.sort(key=lambda t: (-popularity(t), str(t.id)))
     items = []
