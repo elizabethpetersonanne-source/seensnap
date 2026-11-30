@@ -22,6 +22,7 @@ def test_acknowledgement_and_retry_do_not_wait_for_derived_work(db, monkeypatch)
     payload = SwipeRecordCreate(title_id=title.id, direction="right", idempotency_key="one-durable-choice")
     tasks = BackgroundTasks()
     first = titles.record_title_swipe(payload, user, db, tasks)
+    assert not db.in_transaction(), "Acknowledgement must release SQL before background refresh"
     retry = titles.record_title_swipe(payload, user, db, BackgroundTasks())
     assert first.swipe_id == retry.swipe_id
     assert db.scalar(select(func.count()).select_from(DiscoveryDecision)) == 1

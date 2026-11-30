@@ -554,6 +554,7 @@ def fetch_popular_titles(
     media_type_filter: str | None = None,
     genre_filter: str | None = None,
     timeout_seconds: float = 15,
+    release_connection: bool = False,
 ) -> list[ContentTitle]:
     """Fetch popular movies + TV shows across multiple TMDB pages. Used
     as the deep cold-start pool so a brand-new user with no personalized
@@ -592,6 +593,9 @@ def fetch_popular_titles(
             for media_type, path in endpoints:
                 if len(hydrated) >= limit:
                     break
+                if release_connection:
+                    from app.db.read_phases import finish_read_phase
+                    finish_read_phase(db)
                 requested_genre = wanted_genre_lower
                 params = {"language": "en-US", "page": page, "include_adult": "false"}
                 if requested_genre:
@@ -608,6 +612,14 @@ def fetch_popular_titles(
                 except httpx.HTTPError:
                     continue
                 results = response.json().get("results", [])
+                if release_connection and any("genres" not in item and isinstance(item.get("genre_ids"), list) for item in results):
+                    try:
+                        mapping = _fetch_genre_map(media_type)
+                    except (httpx.HTTPError, TmdbConfigurationError):
+                        mapping = {}
+                    results = [{**item, "genres": item.get("genres", [
+                        {"id": gid, "name": mapping[gid]} for gid in item.get("genre_ids", []) if gid in mapping])}
+                        for item in results]
                 for item in results:
                     tmdb_id = item.get("id")
                     if not isinstance(tmdb_id, int) or (media_type, tmdb_id) in seen_tmdb_ids:
@@ -633,7 +645,10 @@ def fetch_popular_titles(
                         break
             if len(hydrated) >= limit:
                 break
-    db.commit()
+    if release_connection:
+        finish_read_phase(db)
+    else:
+        db.commit()
     return hydrated
 
 

@@ -46,6 +46,23 @@ def fixtures():
 
 
 class RolloutSafetyTests(unittest.TestCase):
+    def test_probe_requires_real_database_read_even_when_health_is_ok(self):
+        import io
+        from urllib.error import HTTPError
+        def response(value):
+            return io.BytesIO(json.dumps(value).encode())
+        schema = {"paths": {path: {method: {}} for path, method in rollout.REQUIRED_ROUTES.items()}}
+        for status, detail, succeeds in ((404, "Title not found", True), (500, "DB unavailable", False),
+                                        (404, "Proxy not found", False)):
+            with self.subTest(status=status, detail=detail), patch.object(rollout.urllib.request, "urlopen",
+                side_effect=[response({"status": "ok"}), response(schema),
+                    HTTPError("https://candidate.run.app", status, "error", {}, response({"detail": detail}))]):
+                if succeeds:
+                    rollout.probe("https://candidate.run.app")
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "database read"):
+                        rollout.probe("https://candidate.run.app")
+
     def test_retired_model_requires_explicit_candidate_override(self):
         service, job = fixtures()
         env = service["spec"]["template"]["spec"]["containers"][0]["env"]

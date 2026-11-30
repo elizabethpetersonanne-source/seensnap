@@ -143,6 +143,7 @@ def source_labels(social, teams):
 
 
 def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit=20, surface="swipe", mode="streaming"):
+    from app.db.read_phases import finish_read_phase
     now = datetime.now(timezone.utc)
     profile = db.get(UserProfile, user_id)
     region = (profile.country_code if profile else "US") or "US"
@@ -159,7 +160,7 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
             raise HTTPException(status_code=409, detail={"error": "reset_feed", "message": "Refresh these picks to continue."})
         session = db.scalar(select(DiscoverySession).where(
             DiscoverySession.id == session_id, DiscoverySession.user_id == user_id,
-        ).with_for_update())
+        ))
         if session is None or session.fingerprint != fp or now - session.created_at.replace(tzinfo=timezone.utc) >= timedelta(hours=24):
             raise HTTPException(status_code=409, detail={"error": "reset_feed", "message": "Your filters or region changed. Refresh these picks."})
         if requested_version == session.version - 1 and session.last_response:
@@ -201,6 +202,8 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
         })
         db.add(session)
         db.flush()
+    expected_version = session.version
+    session_id = session.id
     state = json.loads(json.dumps(session.state))
     as_of = date.fromisoformat(state["as_of"])
     excluded = excluded_title_ids(db, user_id)
@@ -210,7 +213,7 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
     negative_seeds = personal.negative_seeds(taste, state) if seeds else []
     jobs = []
     if seeds and settings.tmdb_api_key:
-        personal.enrich_evidence(db, [*seeds, *negative_seeds], region, limit=8)
+        personal.enrich_evidence(db, [*seeds, *negative_seeds], region, limit=8, release_connection=True)
         taste = scorer_for_user(db, user_id)
         jobs = personal.plan_sources(taste, seeds, state, preferred_type, genre)
     pending = {str(t.id): t for t in db.scalars(select(ContentTitle).where(
@@ -229,15 +232,23 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
         state["catalog_cycle"] = offset + 2
     upstream_failure = False
     # HTTP in workers; SQLAlchemy session and title mutations stay on this thread.
+    finish_read_phase(db)
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = {key: pool.submit(catalog_page, key.split(":")[0], int(key.split(":")[1]), source["page"], genre, region, mode, as_of) for key, source in work}
         personal_futures = [(job, pool.submit(personal.fetch_source, job, genre, region, mode, as_of)) for job in jobs]
+        catalog_results, personal_results = [], []
         for key, future in futures.items():
             try:
-                result = future.result()
+                catalog_results.append((key, future.result()))
             except (httpx.HTTPError, TmdbConfigurationError):
                 upstream_failure = True
-                continue
+        for job, future in personal_futures:
+            try:
+                personal_results.append((job, future.result()))
+            except (httpx.HTTPError, TmdbConfigurationError, ValueError, TypeError):
+                upstream_failure = True
+        # No SQL checkout until all HTTP workers have finished.
+        for key, result in catalog_results:
             source = state["sources"][key]
             source.update(page=source["page"] + 1, done=result["done"], cap=result.get("cap", False))
             for raw in result["rows"]:
@@ -257,9 +268,9 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
                 title.metadata_raw = metadata
                 if str(title.id) not in served and eligible(title, excluded, preferred_type, genre, region, mode, as_of, now):
                     pending[str(title.id)] = title
-        for job, future in personal_futures:
+        for job, result in personal_results:
             try:
-                personal.ingest_source(db, job, future.result(), state, now, region, mode)
+                personal.ingest_source(db, job, result, state, now, region, mode)
             except (httpx.HTTPError, TmdbConfigurationError, ValueError, TypeError):
                 # Personal-source outages do not interrupt a usable catalog page.
                 # Its source cursor stays unchanged so a later page retries it.
@@ -295,7 +306,7 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
         # Inspect enough real candidates to build a 20-card page. Twenty-four
         # is a hard budget (eight HTTP workers), with cached detail reuse.
         prospects = personal.evidence_prospects(waiting, pending, origins, preliminary, region)
-        if personal.enrich_evidence(db, prospects, region, limit=24):
+        if personal.enrich_evidence(db, prospects, region, limit=24, release_connection=True):
             upstream_failure = True
     now = datetime.now(timezone.utc)
     for key, title in waiting.items():
@@ -348,6 +359,7 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
         # The metadata pass may already have cached all prospects; include
         # inspected and cached candidates, not just metadata misses.
         style_candidates = list(dict.fromkeys([*prospects, *style_candidates, *pending.values()]))[:24]
+        finish_read_phase(db)
         enrich_styles([*seeds, *negative_seeds, *style_candidates])
     scorer = scorer_for_user(db, user_id, pending.values())
     scores = {key: scorer.score(title) for key, title in pending.items()}
@@ -370,6 +382,7 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
     counts = list(state["counts"])
     if surface == "preview":
         video_keys = personalized_order if warm else [key for band in range(4) for key in bands[band][:12]]
+        finish_read_phase(db)
         with ThreadPoolExecutor(max_workers=8) as pool:
             futures = {key: pool.submit(_video, pending[key]) for key in video_keys}
             for key, future in futures.items():
@@ -409,6 +422,19 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
         selected.append(key)
         counts[band] += 1
         history = [*history, {"kind": "social" if key in source_reasons else "discovery"}][-20:]
+    # Only serialize the short cursor update, never external I/O. Concurrent
+    # retries may prepare in parallel; the loser replays the committed winner
+    # instead of advancing the cursor twice or replacing its pending titles.
+    session = db.scalar(select(DiscoverySession).where(
+        DiscoverySession.id == session_id, DiscoverySession.user_id == user_id,
+    ).with_for_update().execution_options(populate_existing=True))
+    if session is None:
+        db.rollback()
+        raise HTTPException(409, detail={"error": "reset_feed", "message": "Refresh these picks to continue."})
+    if session.version != expected_version:
+        db.rollback()
+        return get_feed(db, user_id, preferred_type=preferred_type, genre=genre,
+                        cursor=f"{session_id}:{expected_version}", limit=limit, surface=surface, mode=mode)
     # Mutations can have landed while upstream requests were in flight.
     excluded = excluded_title_ids(db, user_id)
     items = []

@@ -19,6 +19,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import func, select, and_, or_
+from sqlalchemy.orm import load_only
 
 from app.api.dependencies import CurrentUser, DbSession
 from app.models.content import ContentTitle
@@ -32,6 +33,11 @@ from app.models.social import (
 
 
 router = APIRouter()
+
+# Posters do not need the full credits, provider and recommendation JSON.
+PICK_COLUMNS = (ContentTitle.id, ContentTitle.tmdb_id, ContentTitle.title,
+    ContentTitle.poster_url, ContentTitle.backdrop_url, ContentTitle.release_date,
+    ContentTitle.content_type)
 
 
 class PickTitle(BaseModel):
@@ -145,8 +151,9 @@ def _section_query(uid, category):
 
 def _section_page(db, uid, category, limit, offset):
     query = _section_query(uid, category)
-    total = int(db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0)
-    rows = db.execute(query.offset(offset).limit(limit)).all()
+    ids = query.order_by(None).with_only_columns(ContentTitle.id, maintain_column_froms=True)
+    total = int(db.scalar(select(func.count()).select_from(ids.subquery())) or 0)
+    rows = db.execute(query.options(load_only(*PICK_COLUMNS)).offset(offset).limit(limit)).all()
     items = [
         _title_to_pick(
             row[0],
@@ -193,31 +200,35 @@ def get_my_picks_collections(current_user: CurrentUser, db: DbSession) -> PicksC
         .where(Watchlist.owner_user_id == uid, or_(Watchlist.system_role.is_(None), Watchlist.system_role != "next_watch"))
         .order_by(Watchlist.updated_at.desc())
     ).all()
+    # One windowed query for every list preview and its full count, rather
+    # than two queries per list. Empty lists remain visible with count zero.
+    ranked_items = select(
+        WatchlistItem.watchlist_id.label("list_id"),
+        WatchlistItem.content_title_id.label("title_id"),
+        func.row_number().over(partition_by=WatchlistItem.watchlist_id,
+            order_by=(WatchlistItem.created_at.desc(), WatchlistItem.content_title_id)).label("position"),
+        func.count().over(partition_by=WatchlistItem.watchlist_id).label("total"),
+    ).where(WatchlistItem.watchlist_id.in_([wl.id for wl in lists])).subquery()
+    previews, totals = {}, {}
+    if lists:
+        rows = db.execute(select(ContentTitle, ranked_items.c.list_id, ranked_items.c.total)
+            .join(ranked_items, ranked_items.c.title_id == ContentTitle.id)
+            .where(ranked_items.c.position <= 20)
+            .order_by(ranked_items.c.list_id, ranked_items.c.position)
+            .options(load_only(*PICK_COLUMNS)))
+        for title, list_id, total in rows:
+            previews.setdefault(list_id, []).append(_title_to_pick(title))
+            totals[list_id] = total
     my_lists = []
     for wl in lists:
-        titles = db.scalars(
-            select(ContentTitle)
-            .join(WatchlistItem, WatchlistItem.content_title_id == ContentTitle.id)
-            .where(WatchlistItem.watchlist_id == wl.id)
-            .order_by(WatchlistItem.created_at.desc(), ContentTitle.id)
-            .limit(20)
-        ).all()
-        total = int(
-            db.scalar(
-                select(func.count())
-                .select_from(WatchlistItem)
-                .where(WatchlistItem.watchlist_id == wl.id)
-            )
-            or 0
-        )
         my_lists.append(
             PickList(
                 id=str(wl.id),
                 name=wl.name,
                 description=wl.description,
                 is_default=bool(wl.is_default),
-                titles=[_title_to_pick(t) for t in titles],
-                total_count=total,
+                titles=previews.get(wl.id, []),
+                total_count=totals.get(wl.id, 0),
                 is_previous_collection=wl.merged_into_id is not None,
             )
         )
@@ -235,6 +246,7 @@ def get_my_list_titles(list_id: UUID, current_user: CurrentUser, db: DbSession,
     from app.services.watchlists import get_watchlist
     get_watchlist(db, current_user.id, list_id)
     query = select(ContentTitle).join(WatchlistItem, WatchlistItem.content_title_id == ContentTitle.id)        .where(WatchlistItem.watchlist_id == list_id).order_by(WatchlistItem.created_at.desc(), ContentTitle.id)
-    total = int(db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0)
-    titles = db.scalars(query.offset(offset).limit(limit)).all()
+    ids = query.order_by(None).with_only_columns(ContentTitle.id, maintain_column_froms=True)
+    total = int(db.scalar(select(func.count()).select_from(ids.subquery())) or 0)
+    titles = db.scalars(query.options(load_only(*PICK_COLUMNS)).offset(offset).limit(limit)).all()
     return PicksPage(items=[_title_to_pick(t) for t in titles], total=total, offset=offset, has_more=offset+len(titles)<total)

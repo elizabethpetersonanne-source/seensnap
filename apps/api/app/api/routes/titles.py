@@ -364,8 +364,9 @@ def undo_title_swipe(
     from app.services.swipe_refresh import refresh_after_swipe
     import logging
     from uuid import uuid4
+    user_id = current_user.id
     try:
-        result = undo_decision(db, current_user.id, swipe_id, refresh_derived=False)
+        result = undo_decision(db, user_id, swipe_id, refresh_derived=False)
     except HTTPException:
         db.rollback()
         raise
@@ -377,8 +378,12 @@ def undo_title_swipe(
         logging.getLogger("seensnap.swipe").error("undo_failed reference=%s type=%s db_code=%s", reference, type(error).__name__, code)
         raise HTTPException(503, detail={"code": "undo_unavailable", "retryable": True,
             "reference": reference, "message": "Could not undo yet. Your choice has been kept; retry safely."}) from error
-    background_tasks.add_task(refresh_after_swipe, current_user.id)
-    return SwipeUndoResponse(**result)
+    response = SwipeUndoResponse(**result)
+    # The mutation has committed. Release any response-read transaction before
+    # a background refresh asks the same small pool for another connection.
+    db.rollback()  # only the post-commit response reads remain in this transaction
+    background_tasks.add_task(refresh_after_swipe, user_id)
+    return response
 
 
 @router.post("/swipes", response_model=SwipeRecordResponse)
@@ -388,13 +393,14 @@ def record_title_swipe(
     db: DbSession,
     background_tasks: BackgroundTasks,
 ) -> SwipeRecordResponse:
+    user_id = current_user.id
     title = db.scalar(select(ContentTitle).where(ContentTitle.id == payload.title_id))
     if title is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Title not found")
     try:
         record = record_swipe(
             db,
-            current_user.id,
+            user_id,
             title_id=payload.title_id,
             direction=payload.direction,
             pause_ms=payload.pause_ms,
@@ -419,16 +425,18 @@ def record_title_swipe(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     from app.services.swipe_refresh import refresh_after_swipe
-    background_tasks.add_task(refresh_after_swipe, current_user.id)
+    background_tasks.add_task(refresh_after_swipe, user_id)
     from app.services.discovery_decisions import _saved
-    return SwipeRecordResponse(
-        saved=_saved(db, current_user.id, payload.title_id),
+    response = SwipeRecordResponse(
+        saved=_saved(db, user_id, payload.title_id),
         swipe_id=record.id,
         title_id=payload.title_id,
         direction=payload.direction,
         updated_at=record.created_at,
         scene_dna_feedback=None,
     )
+    db.rollback()  # the swipe itself was already committed by record_swipe
+    return response
 
 
 def _to_title_response(

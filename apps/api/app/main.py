@@ -4,6 +4,10 @@ from typing import AsyncIterator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+import logging
+import time
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
@@ -22,6 +26,27 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+@app.exception_handler(PoolTimeout)
+async def database_busy(request, exc):
+    return JSONResponse(status_code=503, headers={"Retry-After": "2"},
+                        content={"detail": "SeenSnap is busy. Please try again shortly."})
+
+
+@app.middleware("http")
+async def request_timing(request, call_next):
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed = (time.perf_counter() - started) * 1000
+    response.headers["Server-Timing"] = f"app;dur={elapsed:.1f}"
+    if elapsed >= 1000 or response.status_code >= 500:
+        # Route templates only: never log queries, tokens, account/title IDs.
+        route = getattr(request.scope.get("route"), "path", "unmatched")
+        logging.getLogger("seensnap.performance").warning(
+            "api_timing route=%s method=%s status=%s duration_ms=%.1f",
+            route, request.method, response.status_code, elapsed)
+    return response
 
 # CORS — needed for the Netlify QA web build (§21 of the Netlify brief).
 # Native apps ignore CORS; when the allow-list is empty we still register the

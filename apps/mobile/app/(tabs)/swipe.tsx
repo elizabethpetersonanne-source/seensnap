@@ -248,20 +248,21 @@ export default function SwipeTab() {
     const params = new URLSearchParams({ limit: "20", mode });
     if (categoryFilter.media_type) params.set("preferred_type", categoryFilter.media_type);
     if (categoryFilter.genre) params.set("genre", categoryFilter.genre);
+    // Subscription preferences are secondary UI data, never a gate on cards.
+    void apiRequest<PreferencesResponse>("/me/preferences", { token: sessionToken })
+      .then(preferences => {
+        if (generation === generationRef.current) setPreferredServices(preferences.connected_streaming_services ?? []);
+      }).catch(() => {});
     try {
       const restored = resume && user?.user_id ? await restoreDiscovery<FeedPage>(user.user_id, sessionToken, "swipe", filterKey,
         { preferred_type: categoryFilter.media_type, genre: categoryFilter.genre, mode }) : null;
       if (generation !== generationRef.current) return;
-      const [page, preferences] = await Promise.all([
-        restored ? Promise.resolve(restored.response) : apiRequest<FeedPage>(`/titles/recommendations/feed?${params}`, { token: sessionToken, timeoutMs: 90000 }),
-        apiRequest<PreferencesResponse>("/me/preferences", { token: sessionToken }).catch(() => ({ connected_streaming_services: [] })),
-      ]);
+      const page = restored ? restored.response : await apiRequest<FeedPage>(`/titles/recommendations/feed?${params}`, { token: sessionToken, timeoutMs: 90000 });
       if (generation !== generationRef.current) return;
       setDeck(dedupeRecommendations(page.items));
       setResumeCursor(page.resume_cursor ?? null); setQueueOwner(queueScope);
       setShowFilters(!restored?.filtersHidden);
       setFeedCursor(page.next_cursor); setHasMore(page.has_more); setResumeCursor(page.resume_cursor ?? null);
-      setPreferredServices(preferences.connected_streaming_services ?? []);
       setSessionId(page.session_id ?? `swipe-${Date.now()}`);
       setDetailCache({}); pan.setValue({ x: 0, y: 0 });
     } catch (e) {

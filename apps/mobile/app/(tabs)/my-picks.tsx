@@ -86,12 +86,16 @@ export default function MyPicksScreen() {
   const [sectionHeight, setSectionHeight] = useState(Math.max(320, height - 160));
   const dataRef = useRef<PicksCollections | null>(null);
   const requestGeneration = useRef(0);
+  const focusedRef = useRef(false);
+  const refreshPendingRef = useRef(false);
+  const refreshAgainRef = useRef(false);
   const [loadError, setLoadError] = useState(false);
   const [data, setData] = useState<PicksCollections | null>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => { dataRef.current = data; }, [data]);
   useEffect(() => {
     requestGeneration.current += 1;
+    refreshPendingRef.current = false; refreshAgainRef.current = false;
     dataRef.current = null;
     setData(null); setFeatured({}); setLoading(true); setLoadError(false);
     setPageErrors({}); pageBusy.current.clear();
@@ -109,16 +113,28 @@ export default function MyPicksScreen() {
 
   const refetch = useCallback(() => {
     if (!sessionToken) return () => {};
+    if (refreshPendingRef.current) { refreshAgainRef.current = true; return () => {}; }
+    refreshPendingRef.current = true;
     const generation = ++requestGeneration.current;
-    let cancelled = false;
     setLoadError(false);
     fetchPicksCollections(sessionToken, dataRef.current)
-      .then((res) => { if (!cancelled && generation === requestGeneration.current) setData(res); })
-      .catch(() => { if (!cancelled && generation === requestGeneration.current) setLoadError(true); })
-      .finally(() => { if (!cancelled && generation === requestGeneration.current) setLoading(false); });
-    return () => { cancelled = true; };
+      .then((res) => { if (generation === requestGeneration.current) { dataRef.current = res; setData(res); } })
+      .catch(() => { if (generation === requestGeneration.current) setLoadError(true); })
+      .finally(() => {
+        if (generation !== requestGeneration.current) return;
+        setLoading(false); refreshPendingRef.current = false;
+        if (refreshAgainRef.current) {
+          refreshAgainRef.current = false;
+          if (focusedRef.current) refetch();
+        }
+      });
+    return () => {};
   }, [sessionToken]);
-  useFocusEffect(refetch);
+  useFocusEffect(useCallback(() => {
+    focusedRef.current = true;
+    refetch();
+    return () => { focusedRef.current = false; };
+  }, [refetch]));
 
   // A46–A47: subscribe to the shared title-state pub/sub so a save
   // or watched flip triggered from another surface (feed card,
@@ -128,8 +144,11 @@ export default function MyPicksScreen() {
   const refetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     const scheduleRefetch = () => {
+      // Tab screens stay mounted. A swipe on another tab should not rebuild
+      // every My Picks collection; returning to this tab refreshes them once.
+      if (!focusedRef.current) return;
       if (refetchTimerRef.current) clearTimeout(refetchTimerRef.current);
-      refetchTimerRef.current = setTimeout(() => { refetch(); }, 300);
+      refetchTimerRef.current = setTimeout(() => { if (focusedRef.current) refetch(); }, 300);
     };
     const unsubState = subscribeTitleState(() => scheduleRefetch());
     const unsubRating = subscribeRatingChanges(() => scheduleRefetch());
