@@ -59,6 +59,7 @@ async function renderSearch(file, extraResults = {}) {
     exports, AbortController, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
     clearTimeout: id => timers.delete(id),
     require: name => {
+      if (name === '@/components/concierge-consent') return { useConciergeConsent: () => ({ dialog: null, requestPermission: async () => { throw new Error('Search navigation must not request AI access'); } }) };
       if (name.startsWith('@/components/')) return new Proxy({}, { get: (_, exportName) => exportName });
       assert.ok(name in mocks, `Missing mock: ${name}`); return mocks[name];
     },

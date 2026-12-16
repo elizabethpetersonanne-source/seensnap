@@ -149,6 +149,8 @@ def create_social_post(
         raise ValueError(f"Unsupported visibility: {visibility}")
 
     payload: dict[str, Any] = {}
+    from app.services.content_moderation import check_text
+    check_text(caption)
     if caption:
         payload["caption"] = caption.strip()[:500]
 
@@ -478,6 +480,8 @@ def create_comment(
     from app.services.notifications import notify_social_comment
     require_social_post(db, viewer_user_id, event_id)
 
+    from app.services.content_moderation import check_text
+    check_text(body)
     body = (body or "").strip()
     if not body:
         raise ValueError("Comment body may not be empty")
@@ -572,18 +576,75 @@ def create_report(
     reported_user_id: UUID | None = None,
     feed_event_id: UUID | None = None,
     comment_id: UUID | None = None,
+    story_id: UUID | None = None,
     notes: str | None = None,
 ) -> Report:
     valid_reasons = {"harassment", "hate", "spam", "inappropriate", "impersonation", "other"}
     if reason not in valid_reasons:
         raise ValueError(f"Unsupported report reason: {reason}")
-    if reported_user_id is None and feed_event_id is None and comment_id is None:
-        raise ValueError("Report must target a user, post, or comment")
+    if reported_user_id is None and feed_event_id is None and comment_id is None and story_id is None:
+        raise ValueError("Report must target a user, post, comment, or story")
+    if story_id is not None and (feed_event_id is not None or comment_id is not None):
+        raise ValueError("Report one item at a time")
+    author = None
+    if comment_id is not None:
+        comment = db.get(FeedComment, comment_id)
+        if comment is None or (feed_event_id and comment.event_id != feed_event_id):
+            raise ValueError("Comment not found")
+        feed_event_id = comment.event_id
+        author = comment.user_id
+    if feed_event_id is not None:
+        # Includes team visibility and membership checks for legacy feed posts.
+        from app.services.feed import require_event_access
+        event = db.get(FeedEvent, feed_event_id)
+        if event is None:
+            raise ValueError("Post not found")
+        require_event_access(db, event, reporter_id)
+        author = author or event.actor_user_id
+    if story_id is not None:
+        from app.models.story import SocialStory
+        from app.services.visibility import visible_profile_clause
+        story = db.scalar(select(SocialStory).where(
+            SocialStory.id == story_id,
+            visible_profile_clause(SocialStory.user_id, reporter_id),
+            or_(SocialStory.user_id == reporter_id, exists().where(
+                UserFollow.follower_user_id == reporter_id,
+                UserFollow.following_user_id == SocialStory.user_id,
+            )),
+        ))
+        if story is None:
+            raise ValueError("Story not found")
+        author = story.user_id
+    if author is not None:
+        if reported_user_id is not None and author != reported_user_id:
+            raise ValueError("Report author does not match this content")
+        reported_user_id = author
+    if reported_user_id is not None and db.get(User, reported_user_id) is None:
+        raise ValueError("User not found")
+    # A retry must not generate duplicate moderation work. Notes are retained
+    # from the first report; reporters can add context through support.
+    existing = db.scalar(select(Report).where(
+        Report.reporter_user_id == reporter_id, Report.status == "open",
+        Report.reported_user_id == reported_user_id,
+        Report.feed_event_id == feed_event_id, Report.comment_id == comment_id,
+        Report.story_id == story_id,
+    ))
+    if existing is not None:
+        return existing
+    recent = db.scalar(select(func.count(Report.id)).where(
+        Report.reporter_user_id == reporter_id,
+        Report.created_at >= datetime.now(timezone.utc) - timedelta(hours=1),
+    )) or 0
+    if recent >= 30:
+        from fastapi import HTTPException
+        raise HTTPException(429, detail="Too many reports in a short time. For urgent concerns contact support@seensnap.com.")
     report = Report(
         reporter_user_id=reporter_id,
         reported_user_id=reported_user_id,
         feed_event_id=feed_event_id,
         comment_id=comment_id,
+        story_id=story_id,
+        target_kind="comment" if comment_id else "story" if story_id else "post" if feed_event_id else "profile",
         reason=reason,
         notes=(notes or "")[:1000] or None,
         status="open",

@@ -109,8 +109,7 @@ export default function ConversationScreen() {
                 method: "POST",
                 token: sessionToken,
                 body: JSON.stringify({
-                  target_type: "user",
-                  target_id: otherUserId,
+                  reported_user_id: otherUserId,
                   reason: "inappropriate",
                   notes: `Conversation: ${conversationId}`,
                 }),
@@ -140,7 +139,7 @@ export default function ConversationScreen() {
           onPress: async () => {
             try {
               await apiRequest(`/social/users/${otherUserId}/block`, {
-                method: "POST",
+                method: "PUT",
                 token: sessionToken,
               });
               trackEvent("user_blocked", { user_id: otherUserId, entry_point: "conversation" });

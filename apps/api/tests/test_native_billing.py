@@ -54,6 +54,7 @@ def test_grace_refund_and_late_webhook_use_current_snapshot(db, buyer, monkeypat
     assert access(db, buyer).tier == 'free'
 
 def test_sandbox_only_unlocks_explicit_tester_and_preserves_beta(db, buyer, monkeypatch):
+    monkeypatch.setattr(settings, 'beta_premium_auto_grant', True)  # legacy beta behavior
     beta = entitlements.grant_beta_premium(db, buyer.id); beta.starts_at = NOW-timedelta(days=1); db.commit()
     set_snapshot(monkeypatch, snapshot(buyer, is_sandbox=True))
     billing.sync_purchases(db, buyer.id, now=NOW)
@@ -105,6 +106,7 @@ def test_webhook_requires_config_secret_and_correct_app(db, buyer, monkeypatch):
     assert exc.value.status_code == 503
 
 def test_revoked_beta_cannot_resurrect(db, buyer, monkeypatch):
+    monkeypatch.setattr(settings, 'beta_premium_auto_grant', True)  # legacy beta behavior
     grant = entitlements.grant_beta_premium(db, buyer.id); grant.revoked_at = NOW; db.commit()
     assert entitlements.grant_beta_premium(db, buyer.id).id == grant.id
     assert access(db, buyer).tier == 'free'

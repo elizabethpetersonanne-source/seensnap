@@ -1,3 +1,4 @@
+import { useConciergeConsent } from "@/components/concierge-consent";
 import { COUNTRIES } from "@/lib/countries";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
@@ -363,6 +364,8 @@ export default function DiscoverScreen() {
     return () => titleRequest.current?.abort();
   }, [sessionToken]);
 
+  const conciergeConsent = useConciergeConsent(sessionToken);
+
   // Oct-18 §4 Concierge
   const entitlement = useEntitlement(sessionToken);
   const [conciergeActionError, setConciergeActionError] = useState<string | null>(null);
@@ -407,6 +410,7 @@ export default function DiscoverScreen() {
     recoveryScope.current = { intent: prompt.trim(), listId };
     setConciergeDraft(prompt);
     try {
+      if (!(await conciergeConsent.requestPermission()) || generation !== conciergeGeneration.current) return;
       const decision = await runConciergeSearch(user.user_id, sessionToken, prompt, listId);
       if (generation !== conciergeGeneration.current) return;
       setConciergeDecision(decision);
@@ -451,6 +455,7 @@ export default function DiscoverScreen() {
     const fingerprint = JSON.stringify([conciergeDecision.decision_id, body]);
     if (refineRetry.current?.fingerprint !== fingerprint) refineRetry.current = { fingerprint, key: newConciergeKey() };
     try {
+      if (!(await conciergeConsent.requestPermission()) || generation !== conciergeGeneration.current) return;
       const res = await apiRequest<ConciergeDecisionResponse>(`/me/concierge/decision/${conciergeDecision.decision_id}/refine`, {
         method: "POST", token: sessionToken, timeoutMs: 95000,
         body: JSON.stringify({ ...body, idempotency_key: refineRetry.current.key }),
@@ -943,6 +948,8 @@ export default function DiscoverScreen() {
                 : searchConcierge(prompt, recoveryScope.current?.intent === prompt.trim() ? recoveryScope.current.listId : undefined)}
             />
           ) : null}
+
+          {conciergeConsent.dialog}
 
           {/* Concierge result — hero + four small posters + follow-up chips. */}
           {conciergeDecision && (conciergeDecision.status === "ready" || conciergeDecision.status === "partial") && conciergeDecision.titles.length > 0 ? (

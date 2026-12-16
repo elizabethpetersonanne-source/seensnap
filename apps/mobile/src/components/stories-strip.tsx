@@ -15,6 +15,7 @@ import {
 import { Avatar } from "@/components/avatar";
 import { colors, fonts } from "@/constants/theme";
 import { useAuth } from "@/lib/auth";
+import { apiRequest } from "@/lib/api";
 import {
   fetchStoriesFeed,
   subscribeStoryChanges,
@@ -32,6 +33,9 @@ export function StoriesStrip({ onAddPress }: { onAddPress: () => void }) {
   const [viewing, setViewing] = useState<StoryActorGroup | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
+  const [reportingStory, setReportingStory] = useState<string | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportFeedback, setReportFeedback] = useState<string | null>(null);
   const tokenRef = useRef(sessionToken);
   tokenRef.current = sessionToken;
   const generation = useRef(0);
@@ -39,6 +43,8 @@ export function StoriesStrip({ onAddPress }: { onAddPress: () => void }) {
     useCallback(() => {
       let active = true;
       setViewing(null);
+      setReportingStory(null);
+      setReportFeedback(null);
       setError(null);
       async function load() {
         if (!sessionToken) return;
@@ -87,6 +93,21 @@ export function StoriesStrip({ onAddPress }: { onAddPress: () => void }) {
     Math.max(140, width - 100),
     Math.max(140, height * 0.38),
   );
+  async function reportStory(storyId: string, reason: string) {
+    if (!sessionToken || !viewing || reportBusy) return;
+    setReportBusy(true);
+    setReportFeedback(null);
+    try {
+      await apiRequest("/social/reports", { method: "POST", token: sessionToken,
+        body: JSON.stringify({ story_id: storyId, reported_user_id: viewing.user_id, reason }) });
+      if (tokenRef.current === sessionToken) {
+        setReportingStory(null);
+        setReportFeedback("Report received. Our team will review it. For urgent concerns, contact support@seensnap.com.");
+      }
+    } catch {
+      if (tokenRef.current === sessionToken) setReportFeedback("Couldn't send your report. Please try again or contact support@seensnap.com.");
+    } finally { setReportBusy(false); }
+  }
   return (
     <View>
       <ScrollView
@@ -125,7 +146,7 @@ export function StoriesStrip({ onAddPress }: { onAddPress: () => void }) {
             accessibilityRole="button"
             key={group.user_id}
             style={styles.cell}
-            onPress={() => setViewing(group)}
+            onPress={() => { setViewing(group); setReportingStory(null); setReportFeedback(null); }}
           >
             <View style={[styles.avatar, styles.ring]}>
               <Avatar
@@ -202,9 +223,24 @@ export function StoriesStrip({ onAddPress }: { onAddPress: () => void }) {
                       {story.caption ? (
                         <Text style={styles.copy}>{story.caption}</Text>
                       ) : null}
+                      <Pressable accessibilityRole="button" accessibilityLabel="Report this story"
+                        style={{ minHeight: 44, justifyContent: "center" }} disabled={reportBusy}
+                        onPress={() => setReportingStory(story.story_id)}>
+                        <Text style={styles.copy}>Report story</Text>
+                      </Pressable>
+                      {reportingStory === story.story_id ? <View style={{ gap: 6 }}>
+                        <Text style={styles.copy}>Why are you reporting this story?</Text>
+                        {[["inappropriate", "Sexual or violent content"], ["harassment", "Harassment"], ["hate", "Hateful content"], ["spam", "Spam"]].map(([reason, label]) =>
+                          <Pressable key={reason} accessibilityRole="button" disabled={reportBusy}
+                            style={{ minHeight: 44, justifyContent: "center" }} onPress={() => void reportStory(story.story_id, reason)}>
+                            <Text style={styles.copy}>{reportBusy ? "Sending…" : `Report: ${label}`}</Text>
+                          </Pressable>)}
+                        <Pressable accessibilityRole="button" disabled={reportBusy} style={{ minHeight: 44 }} onPress={() => setReportingStory(null)}><Text style={styles.copy}>Cancel report</Text></Pressable>
+                      </View> : null}
                     </View>
                   ))}
               </ScrollView>
+              {reportFeedback ? <Text accessibilityRole="alert" style={styles.copy}>{reportFeedback}</Text> : null}
             </ScrollView>
           </View>
         </View>

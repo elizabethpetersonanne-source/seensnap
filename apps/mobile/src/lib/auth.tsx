@@ -14,7 +14,8 @@ import { clearTitleStateCache } from "@/lib/title-state";
 import { clearRecentSearches } from "@/lib/recent-searches";
 import * as SessionStorage from "@/lib/session-storage";
 
-import { apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
+import { AGE_POLICY_VERSION, type AgeEligibility } from "@/lib/age-eligibility";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -30,6 +31,9 @@ type SessionUser = {
   email: string;
   display_name: string;
   avatar_url?: string | null;
+  account_status?: string;
+  age_eligibility?: AgeEligibility;
+  age_policy_version?: string;
 };
 
 type SessionResponse = {
@@ -56,6 +60,7 @@ type AuthContextValue = {
   signInWithDevEmail: (email: string, displayName?: string) => Promise<void>;
   signInDemo: () => Promise<void>;
   signOut: () => Promise<void>;
+  confirmAge: (over18: boolean) => Promise<void>;
   refreshSessionUser: () => Promise<void>;
   updateSessionUser: (next: Partial<SessionUser>) => Promise<void>;
 };
@@ -68,6 +73,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const isExpoGo = Constants.appOwnership === "expo";
   const authBusy = useRef(false);
+  const activeSession = useRef({ token: sessionToken, owner: user?.user_id });
+  activeSession.current = { token: sessionToken, owner: user?.user_id };
 
   // Keep the analytics module in sync with the current session so trackEvent can
   // attach the bearer token without needing React context.
@@ -309,6 +316,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   };
 
   const signOut = async () => {
+    activeSession.current = { token: null, owner: undefined };
     if (sessionToken && !isExpoGo) {
       await deactivatePushToken(sessionToken).catch(() => {});
     }
@@ -333,6 +341,29 @@ export function AuthProvider({ children }: PropsWithChildren) {
     clearDiscoveryFilter();
     setSessionToken(null);
     setUser(null);
+  };
+
+  const confirmAge = async (over18: boolean) => {
+    const token = sessionToken;
+    const owner = user?.user_id;
+    if (!token || !owner) throw new Error("Please sign in again.");
+    let nextUser: SessionUser;
+    try {
+      nextUser = await apiRequest<SessionUser>("/auth/eligibility", {
+        token, method: "POST", body: JSON.stringify({ over_18: over18, policy_version: AGE_POLICY_VERSION }),
+      });
+    } catch (error) {
+      const code = error instanceof ApiError ? (error.detail as {error?: string} | null)?.error : null;
+      if (code !== "age_restricted" && code !== "account_restricted") throw error;
+      // A prior request may have saved the restriction before connectivity was
+      // lost. Restore the authoritative state; never leave a retry escape hatch.
+      nextUser = await apiRequest<SessionUser>("/auth/me", { token });
+    }
+    if (activeSession.current.token !== token || activeSession.current.owner !== owner || nextUser.user_id !== owner) {
+      throw new Error("Your account changed. Please try again.");
+    }
+    await SessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(nextUser));
+    if (activeSession.current.token === token && activeSession.current.owner === owner) setUser(nextUser);
   };
 
   const refreshSessionUser = async () => {
@@ -377,6 +408,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         signInWithDevEmail,
         signInDemo,
         signOut,
+        confirmAge,
         refreshSessionUser,
         updateSessionUser,
       }}

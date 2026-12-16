@@ -1,7 +1,7 @@
 """Verified App Store subscription snapshots; the client never grants access.
 
-Webhooks are invalidation signals. Always retrieve the current provider snapshot
-under the user's lock, so replayed or delayed events cannot roll access backwards.
+Webhooks are invalidation signals. Retrieve a current provider snapshot without
+holding a database connection, then serialize and order its application.
 Only explicitly configured subscription products are eligible for Premium.
 """
 from datetime import datetime, timezone
@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.entitlements import EntitlementGrant
+from app.models.entitlements import BillingSyncState, EntitlementGrant
 from app.models.user import User
 
 
@@ -63,19 +63,40 @@ def _date(value) -> datetime | None:
 
 def sync_purchases(db: Session, user_id: UUID, *, now: datetime | None = None) -> None:
     require_billing()
-    # Serializes purchase/restore/webhook snapshots for the same account in PG.
+    # Billing route owns this transaction. Auth has already read the user;
+    # release its connection before waiting on RevenueCat (up to ten seconds).
+    # No request-supplied entitlement writes precede this boundary.
+    present = db.scalar(select(User.id).where(User.id == user_id))
+    db.commit()
+    if present is None:
+        return  # deletion webhooks do not need a now-missing provider profile
+    snapshot_started_at = datetime.now(timezone.utc)
+    subscriber = fetch_subscriber(user_id)
+    _apply_subscriber(db, user_id, subscriber, snapshot_started_at=snapshot_started_at,
+                      now=now or datetime.now(timezone.utc))
+
+
+def _apply_subscriber(db: Session, user_id: UUID, subscriber: dict, *,
+                      snapshot_started_at: datetime, now: datetime) -> None:
+    # Only the small, validated apply phase owns a user row lock. State also
+    # records empty snapshots, so an older response cannot resurrect a refund.
     user = db.scalar(select(User).where(User.id == user_id).with_for_update())
     if user is None:
         return  # webhook for an account that has been deleted
-    now = now or datetime.now(timezone.utc)
-    subscriber = fetch_subscriber(user_id)
+    state = db.get(BillingSyncState, user_id)
+    if state:
+        previous = state.snapshot_started_at
+        if previous.tzinfo is None:
+            previous = previous.replace(tzinfo=timezone.utc)
+        if previous > snapshot_started_at:
+            return
     # Purchases stay with their original SeenSnap account. The dashboard must
     # use "Keep with original App User ID" as its restore/transfer policy too.
     try:
         original = UUID(subscriber.get("original_app_user_id", ""))
     except (ValueError, TypeError, AttributeError):
-        original = None
-    if original is not None and original != user_id:
+        raise HTTPException(503, "Purchase account ownership could not be verified. Please retry.")
+    if original != user_id:
         subscriber = {**subscriber, "subscriptions": {}}
     incoming = []
     sandbox_only_products = set()
@@ -133,6 +154,10 @@ def sync_purchases(db: Session, user_id: UUID, *, now: datetime | None = None) -
                 continue
             grant.revoked_at = now
             grant.updated_at = now
+    if state is None:
+        state = BillingSyncState(user_id=user_id)
+        db.add(state)
+    state.snapshot_started_at, state.verified_at = snapshot_started_at, now
     db.flush()
 
 

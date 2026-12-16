@@ -18,10 +18,9 @@ from app.models.entitlements import ConciergeAllowanceEntry, EntitlementGrant
 from app.core.config import settings
 
 
-# Oct-18 brief §9 configured defaults; put in named config so they're
-# documented and testable. These are implementation defaults, not
-# founder-approved facts.
+# Approved launch allowance: only a completed search with usable results counts.
 CONCIERGE_FREE_MONTHLY_ALLOWANCE = 3
+COMPLIMENTARY_SOURCES = frozenset({"beta", "founder_lifetime"})
 
 
 Tier = Literal["premium", "free"]
@@ -35,6 +34,7 @@ class Entitlement:
     verified: bool
     concierge_monthly_cap: int | None  # None = effectively unlimited (fair-use ceiling set elsewhere)
     is_beta: bool
+    is_lifetime: bool = False
 
 
 def _first_of_month_utc(now: datetime | None = None) -> datetime:
@@ -62,7 +62,7 @@ def _active_grants(db: Session, user_id: UUID, now: datetime | None = None) -> l
     ).all()
     billing_test = str(user_id) in settings.billing_test_users()
     return [g for g in rows
-        if not (billing_test and g.source == "beta")
+        if not (billing_test and g.source in COMPLIMENTARY_SOURCES)
         and not (g.source == "purchase" and g.payload.get("environment") == "SANDBOX" and not billing_test)]
 
 
@@ -74,7 +74,8 @@ def resolve_entitlement(db: Session, user_id: UUID, now: datetime | None = None)
     is premium, and the last ends_at as the composite expiry."""
     grants = _active_grants(db, user_id, now=now)
     is_premium = any(g.tier == "premium" for g in grants)
-    is_beta = any(g.source == "beta" for g in grants)
+    is_beta = any(g.source == "beta" and g.tier == "premium" for g in grants)
+    is_lifetime = any(g.source == "founder_lifetime" and g.tier == "premium" and g.ends_at is None for g in grants)
     # Access ends only when ALL grants giving this tier have ended.
     tier_grants = [g for g in grants if g.tier == "premium"] if is_premium else grants
     expiries = [g.ends_at for g in tier_grants if g.ends_at is not None]
@@ -88,6 +89,7 @@ def resolve_entitlement(db: Session, user_id: UUID, now: datetime | None = None)
         verified=True,  # an authenticated server-confirmed Free plan is also known
         concierge_monthly_cap=monthly_cap,
         is_beta=is_beta,
+        is_lifetime=is_lifetime,
     )
 
 

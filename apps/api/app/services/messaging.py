@@ -236,6 +236,8 @@ def send_message(
 
     # Validate payload
     text = (text_body or "").strip() or None
+    from app.services.content_moderation import check_text
+    check_text(text)
     if text is not None and len(text) > MAX_TEXT_LENGTH:
         raise InvalidPayload(f"Message text exceeds {MAX_TEXT_LENGTH} characters")
 

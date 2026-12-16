@@ -326,7 +326,7 @@ def catalog_page(db, constraints, page):
 
 
 def retrieve(db, *, user_id, suggested_names, constraints, context, target=5, continuation=None):
-    from app.services.concierge import RetrievalResult, _ground_suggestions, _intent_matched_catalog_batch, _passes_constraints, _call_configured_model
+    from app.services.concierge import RetrievalResult, _ground_suggestions, _intent_matched_catalog_batch, _passes_constraints, _call_personal_model
     from app.models.taste import UserSignal
     from app.services.title_compatibility import scorer_for_user
     check_budget()
@@ -495,7 +495,7 @@ def retrieve(db, *, user_id, suggested_names, constraints, context, target=5, co
                 passing = matched
                 if not passing: continue
             with stage("relevance"):
-                raw = _call_configured_model("", prompt_override=relevance_prompt(passing, constraints))
+                raw = _call_personal_model(db, user_id, "", purpose="relevance", prompt_override=relevance_prompt(passing, constraints))
                 matches = validated_matches(raw, passing, allow_partial=True)
                 assessed = {m["title_id"] for m in raw["matches"]}
                 missing = [str(row.id) for row in passing if str(row.id) not in assessed]

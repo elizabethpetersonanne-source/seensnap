@@ -27,6 +27,7 @@ class Runtime:
     started: float = field(default_factory=time.monotonic)
     stages: dict = field(default_factory=dict)
     counts: dict = field(default_factory=dict)
+    attempt: int = 1
 
     def remaining(self):
         left = self.seconds - (time.monotonic() - self.started)
@@ -36,8 +37,8 @@ class Runtime:
 
 
 @contextmanager
-def request_runtime(request_id, seconds=75):
-    runtime = Runtime(str(request_id), seconds)
+def request_runtime(request_id, seconds=75, *, attempt=1):
+    runtime = Runtime(str(request_id), seconds, attempt=attempt)
     token = _active.set(runtime)
     try:
         yield runtime
@@ -94,3 +95,8 @@ def error_code(error):
         if status == 429: return "provider_rate_limited"
         if status == 404: return "provider_model_unavailable"
     return "provider_request_failed"
+
+
+def usage_context():
+    runtime = _active.get()
+    return {"request_id": runtime.request_id, "attempt": runtime.attempt} if runtime else {}

@@ -310,10 +310,12 @@ def test_images_decode_resize_and_strip_metadata():
     assert exc.value.status_code == 413
 
 
-def test_media_persistence_replacement_failure_and_access(db, people):
+def test_media_persistence_replacement_failure_and_access(db, people, monkeypatch):
+    from app.services import content_moderation
+    monkeypatch.setattr(content_moderation, "check_image", lambda data, *, consent: None)
     owner, member, stranger = people
     team, _ = team_fixture(db, people, 1)
-    avatar = upload_avatar(None, owner, db, UploadFile(filename="fake.txt", file=image_bytes()))
+    avatar = upload_avatar(None, owner, db, UploadFile(filename="fake.txt", file=image_bytes()), safety_review_consent=True)
     aid = UUID(avatar.avatar_url.rsplit("/", 1)[-1])
     data = readable(db, aid, member.id).data
     db.expire_all()
@@ -326,7 +328,7 @@ def test_media_persistence_replacement_failure_and_access(db, people):
     db.commit()
     unavailable(lambda: readable(db, aid, stranger.id))
     assert readable(db, aid, member.id)
-    path = store_image(db, owner.id, image_bytes(), "team", team.id)
+    path = store_image(db, owner.id, image_bytes(), "team", team.id, checked_data=sanitized_image(image_bytes()))
     db.commit()
     tid = UUID(path.rsplit("/", 1)[-1])
     assert readable(db, tid, member.id)
@@ -351,7 +353,9 @@ def test_follower_lists_obey_subject_audience_and_blocks(db, people):
     assert list_profile_followers(owner.id, member, db, 40, 0).total == 1
 
 
-def test_team_upload_authorization_and_real_response(db, people):
+def test_team_upload_authorization_and_real_response(db, people, monkeypatch):
+    from app.services import content_moderation
+    monkeypatch.setattr(content_moderation, "check_image", lambda data, *, consent: None)
     from app.api.routes.teams import upload_team_image, delete_team_image
 
     owner, member, _ = people
@@ -359,7 +363,7 @@ def test_team_upload_authorization_and_real_response(db, people):
     with pytest.raises(HTTPException):
         upload_team_image(team.id, member, db, UploadFile(file=image_bytes(), filename="photo.jpg"))
     result = upload_team_image(
-        team.id, owner, db, UploadFile(file=image_bytes(), filename="photo.jpg")
+        team.id, owner, db, UploadFile(file=image_bytes(), filename="photo.jpg"), safety_review_consent=True
     )
     aid = UUID(result.cover_image.rsplit("/", 1)[-1])
     assert readable(db, aid, member.id)

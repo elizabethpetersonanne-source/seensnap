@@ -34,6 +34,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { AppHeader } from "@/components/headers/app-header";
 import { ProtectedImage } from "@/components/protected-image";
 import { Avatar } from "@/components/avatar";
+import { ProfileSafetyMenu } from "@/components/profile-safety-menu";
 import { CompatibilitySheet } from "@/components/compatibility-sheet";
 import { FullBleedPosterSection, type FullBleedTitle, type VerticalRailAction } from "@/components/full-bleed-poster-section";
 import { UniversalTitleModal } from "@/components/universal-title-modal";
@@ -253,7 +254,7 @@ export default function PublicProfileScreen() {
 
   return (
     <SafeAreaView style={styles.root} edges={[]}>
-      <AppHeader variant="detail" leftKind="back" title={profile?.display_name??'Profile'} rightSlot={<Pressable style={{width:44,height:44,alignItems:'center',justifyContent:'center'}} onPress={sharePublic} accessibilityLabel="Share profile"><Ionicons name="share-outline" size={22} color={colors.ink}/></Pressable>}/>
+      <AppHeader variant="detail" leftKind="back" title={profile?.display_name??'Profile'} rightSlot={<View style={{flexDirection:'row'}}><Pressable style={{width:44,height:44,alignItems:'center',justifyContent:'center'}} onPress={sharePublic} accessibilityLabel="Share profile"><Ionicons name="share-outline" size={22} color={colors.ink}/></Pressable>{profile && sessionToken && profile.user_id !== user?.user_id ? <ProfileSafetyMenu key={scope} userId={profile.user_id} token={sessionToken} onBlocked={() => router.replace('/(tabs)/social')} /> : null}</View>}/>
       {loadError?<View style={{paddingHorizontal:20,paddingVertical:8}}><Text style={{color:colors.muted,fontSize:15}}>{loadError}</Text><Pressable style={{minHeight:44,justifyContent:"center"}} onPress={()=>setRetry(n=>n+1)}><Text style={{color:colors.accent}}>Retry</Text></Pressable></View>:null}
       <View style={{flex:1}} onLayout={e=>setSectionHeight(e.nativeEvent.layout.height)}>
       {loading && !profile ? (

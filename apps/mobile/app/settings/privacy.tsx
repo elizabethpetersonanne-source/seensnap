@@ -1,3 +1,4 @@
+import { router } from "expo-router";
 import { AppHeader } from "@/components/headers/app-header";
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -78,6 +79,14 @@ export default function PrivacySettingsScreen() {
           {error ? <Text accessibilityLiveRegion="polite" style={styles.optionBody}>{error}</Text> : null}
           {!prefs ? <Pressable onPress={() => void load()} style={styles.option} accessibilityRole="button"><Text style={styles.optionTitle}>Retry</Text></Pressable> : null}
           {saving ? <Text accessibilityLiveRegion="polite" style={styles.optionBody}>Saving…</Text> : null}
+          <Text style={styles.groupTitle}>Concierge and AI</Text>
+          <Pressable style={styles.option} accessibilityRole="button" onPress={() => router.push("/settings/concierge-privacy")}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.optionTitle}>Concierge privacy</Text>
+              <Text style={styles.optionBody}>Review or withdraw permission to share your request and taste summary with Google Vertex AI (Gemini).</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={colors.ink} />
+          </Pressable>
           <Text style={styles.groupTitle}>Profile visibility</Text>
 
           <Pressable style={styles.option} disabled={saving || !prefs} onPress={() => void persist({ profile_visibility: "public" })}>

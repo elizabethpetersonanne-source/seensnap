@@ -212,6 +212,8 @@ def get_concierge_request(request_key: str, current_user: CurrentUser, db: DbSes
 
 @router.post("/decision", response_model=ConciergeDecisionResponse)
 def post_concierge_decision(payload: ConciergeDecisionRequest, current_user: CurrentUser, db: DbSession):
+    from app.services.ai_consent import require_concierge_consent
+    require_concierge_consent(db, current_user.id)
     from app.services.concierge_requests import claim, lock_current
     from app.services.concierge_runtime import request_runtime, report, error_code, ConciergeDeadlineExceeded
     from app.services.concierge import ConciergeDecision, ConciergeConstraints
@@ -235,7 +237,7 @@ def post_concierge_decision(payload: ConciergeDecisionRequest, current_user: Cur
         if list_id: _validate_selected_list(db, current_user.id, UUID(list_id))
         return _request_response(db, request)
     request_id, lease_id, attempt = request.id, request.lease_id, request.attempt
-    with request_runtime(request_id) as runtime:
+    with request_runtime(request_id, attempt=attempt) as runtime:
         try:
             decision = resolve_concierge_decision(db, current_user.id, payload.intent,
                 collection_list_id=payload.collection_list_id)
@@ -299,6 +301,8 @@ class ConciergeRefineRequest(BaseModel):
 def post_concierge_refinement(decision_id: UUID, payload: ConciergeRefineRequest,
     current_user: CurrentUser, db: DbSession) -> ConciergeDecisionResponse:
     from app.models.entitlements import ConciergeDecisionRecord, ConciergeRequest
+    from app.services.ai_consent import require_concierge_consent
+    require_concierge_consent(db, current_user.id)
     from app.services.concierge_requests import claim, lock_current
     from datetime import datetime, timezone
     if not db.scalar(select(ConciergeDecisionRecord.id).where(
@@ -313,9 +317,10 @@ def post_concierge_refinement(decision_id: UUID, payload: ConciergeRefineRequest
             if list_id: _validate_selected_list(db, current_user.id, UUID(list_id))
             return _request_response(db, receipt)
         raise HTTPException(429, detail={"code": "search_busy", "retryable": True}, headers={"Retry-After": "3"})
-    receipt_id, lease_id = receipt.id, receipt.lease_id
+    receipt_id, lease_id, receipt_attempt = receipt.id, receipt.lease_id, receipt.attempt
     try:
-        response = _post_concierge_refinement(decision_id, payload, current_user, db)
+        response = _post_concierge_refinement(decision_id, payload, current_user, db,
+            usage_request_id=receipt_id, usage_attempt=receipt_attempt)
         receipt = lock_current(db, current_user.id, receipt_id, lease_id)
         receipt.response = response.model_dump(mode="json")
         receipt.state = "completed"
@@ -337,6 +342,7 @@ def _post_concierge_refinement(
     payload: ConciergeRefineRequest,
     current_user: CurrentUser,
     db: DbSession,
+    *, usage_request_id=None, usage_attempt=1,
 ) -> ConciergeDecisionResponse:
     from app.models.entitlements import ConciergeDecisionRecord
     from datetime import datetime, timezone
@@ -440,13 +446,13 @@ def _post_concierge_refinement(
         from app.services.concierge import ConciergeDecision, VertexConfigError
         # Only unchanged constraints can resume candidate/relevance work.
         continuation = turns[-1].get("retrieval_state") if payload.kind in ("different_options", "continue_search") else None
-        with request_runtime(uuid4()) as runtime:
+        with request_runtime(usage_request_id or uuid4(), attempt=usage_attempt) as runtime:
             try:
                 if payload.kind == "custom":
                     from app.services.concierge_refinement import refine_constraints
                     from app.services.concierge_runtime import stage
                     with stage("refinement"):
-                        effective = refine_constraints(db, effective, payload.prompt.strip(), record.latest_title_ids or [])
+                        effective = refine_constraints(db, effective, payload.prompt.strip(), record.latest_title_ids or [], user_id=current_user.id)
                 decision = resolve_concierge_decision(db, current_user.id, new_intent,
                     effective_constraints=effective, excluded_title_ids=excluded,
                     collection_list_id=UUID(effective.collection_list_id) if effective and effective.collection_list_id else UUID(list_id) if effective is None and list_id else None,
@@ -457,7 +463,7 @@ def _post_concierge_refinement(
             except (ValueError, httpx.HTTPError, VertexConfigError):
                 decision = ConciergeDecision(None, effective or ConciergeConstraints(raw_intent=new_intent), "", [],
                     "error", status_detail="refinement_unavailable", retrieval_exhausted=False, partial_reason="upstream_failure")
-            report(runtime, status=decision.status, code=decision.status_detail, count=len(decision.title_ids), attempt=1)
+            report(runtime, status=decision.status, code=decision.status_detail, count=len(decision.title_ids), attempt=usage_attempt)
         # Transient failures preserve the visible turn and can be retried with
         # the same key/version. An empty, resumable scan is a valid next turn.
         if decision.status in {"error", "unavailable"}:

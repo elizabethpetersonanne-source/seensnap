@@ -76,9 +76,13 @@ const YouTubePlayerComponent = forwardRef<YoutubePlayerHandle, YoutubePlayerProp
   const availableHeight=viewport.height-insets.top-insets.bottom-56;
   const w=full ? Math.min(availableWidth, availableHeight*16/9) : width;
   const h=full ? w*9/16 : height;
+  // Bundle the wrapper instead of sending video IDs to the library's hosted
+  // page. The base URL identifies our registered app to YouTube; it is not
+  // fetched. Keep it aligned with the native bundle/package identifier.
   const video=<View style={{ width:w, height:h, backgroundColor:"#000" }}>
     {isActive ? <YoutubePlayer key={`${videoKey}:${attempt}:${full}`} ref={inner} width={w} height={h}
       videoId={videoKey} play={ready && isActive} mute={muted || forcedMute} forceAndroidAutoplay
+      useLocalHTML baseUrlOverride="https://com.seensnap.app"
       initialPlayerParams={{controls:showControls,rel:false,preventFullScreen:true}}
       webViewProps={{allowsFullscreenVideo:true,allowsInlineMediaPlayback:true,mediaPlaybackRequiresUserAction:false}}
       onReady={() => { if(resume.current>0)inner.current?.seekTo(resume.current,true); setReady(true); trailerDiagnostic("ready",attempt); }}

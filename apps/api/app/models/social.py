@@ -396,11 +396,27 @@ class Report(Base):
     reported_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     feed_event_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feed_events.id", ondelete="SET NULL"))
     comment_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feed_comments.id", ondelete="SET NULL"))
+    story_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("social_stories.id", ondelete="SET NULL"))
+    target_kind: Mapped[str] = mapped_column(String(32), default="profile", server_default="profile")
     reason: Mapped[str] = mapped_column(String(32))
     notes: Mapped[str | None] = mapped_column(String(1000))
     status: Mapped[str] = mapped_column(String(16), default="open")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ModerationAction(Base):
+    """Operator audit without copying objectionable content or private messages."""
+    __tablename__ = "moderation_actions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    report_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("reports.id", ondelete="SET NULL"))
+    operator: Mapped[str] = mapped_column(String(255))
+    action: Mapped[str] = mapped_column(String(32))
+    target_type: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    rationale: Mapped[str] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class ListSave(Base):
