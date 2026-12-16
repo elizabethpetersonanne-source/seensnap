@@ -42,11 +42,13 @@ function draw(canvas,index,draft=true){
  canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d',{alpha:false});ctx.fillStyle='#080B0E';ctx.fillRect(0,0,w,h);
  if(assets.background){const scale=Math.max(w/assets.background.width,h/assets.background.height);ctx.globalAlpha=.26;ctx.drawImage(assets.background,(w-assets.background.width*scale)/2,(h-assets.background.height*scale)/2,assets.background.width*scale,assets.background.height*scale);ctx.globalAlpha=1;}
  const shade=ctx.createLinearGradient(0,0,w,h);shade.addColorStop(0,'rgba(8,11,14,.1)');shade.addColorStop(1,'rgba(8,11,14,.92)');ctx.fillStyle=shade;ctx.fillRect(0,0,w,h);
- const margin=82*s,logoW=(index===0?190:88)*s,logoH=logoW*704/768;
+ const margin=82*s,logoW=(index===0?(kind==='ipad'?140:190):88)*s,logoH=logoW*704/768;
  if(assets.logo)ctx.drawImage(assets.logo,margin,48*s,logoW,logoH);
  ctx.fillStyle='#FFE600';ctx.font=`700 ${25*s}px Instrument`;ctx.fillText('SEENSNAP',index===0?margin+215*s:margin+110*s,105*s);
  ctx.textAlign='right';ctx.fillStyle='#B8BEC3';ctx.font=`400 ${22*s}px Instrument`;ctx.fillText(String(index+1).padStart(2,'0')+' / 06',w-margin,105*s);ctx.textAlign='left';
- const top=kind==='ipad'?225:270;
+ // Keep a minimum clear gap beneath the first frame's larger mark, including
+ // the full font ascent. The iPad uses a smaller mark to retain a large capture.
+ const top=kind==='ipad'?(index===0?270:225):(index===0?340:270);
  ctx.fillStyle='#F6F6F2';ctx.font=`700 ${(kind==='ipad'?70:88)*s}px Instrument`;
  slide[1].split('\n').forEach((line,row)=>ctx.fillText(line,margin,(top+row*(kind==='ipad'?78:100))*s));
  ctx.fillStyle='#B8BEC3';ctx.font=`400 ${31*s}px Instrument`;const subtitleBottom=wrap(ctx,slide[2],margin,(top+(kind==='ipad'?170:200))*s,w-2*margin,41*s);
