@@ -1034,9 +1034,7 @@ export default function DiscoverScreen() {
               are the only landing content. Swipe, My Picks and Watch
               Teams remain accessible via the tab bar. */}
 
-          {/* Oct-27 user ask: single accent CTA that opens the full
-              SceneDNA panel. Premium star indicates deeper analysis
-              lives behind the panel. */}
+          {/* Core SceneDNA is included for everyone on Free and Premium. */}
           <Pressable
             style={({ pressed }) => [styles.sceneDnaCta, pressed && { opacity: 0.78 }]}
             onPress={() => {
@@ -1044,19 +1042,16 @@ export default function DiscoverScreen() {
               router.push("/scene-dna");
             }}
             accessibilityRole="button"
-            accessibilityLabel="View your SceneDNA — premium analysis"
+            accessibilityLabel="View your SceneDNA"
           >
             <Ionicons name="sparkles" size={18} color={colors.accent} />
             <View style={{ flex: 1 }}>
               <Text style={styles.sceneDnaCtaTitle}>View your SceneDNA</Text>
               <Text style={styles.sceneDnaCtaBody}>
-                Signals, evidence and the taste model behind your recs.
+                Explore the signals behind your recommendations.
               </Text>
             </View>
-            <View style={styles.sceneDnaCtaPremium}>
-              <Ionicons name="star" size={11} color={colors.background} />
-              <Text style={styles.sceneDnaCtaPremiumLabel}>PREMIUM</Text>
-            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.accent} />
           </Pressable>
 
           {/* Oct-19 Discover simplified mock A: three cinematic
@@ -1490,21 +1485,6 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 11,
     lineHeight: 15,
-  },
-  sceneDnaCtaPremium: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: colors.accent,
-  },
-  sceneDnaCtaPremiumLabel: {
-    fontFamily: fonts.monoSemiBold,
-    color: colors.background,
-    fontSize: 9,
-    letterSpacing: 1,
   },
   conciergeResultWrap: {
     position: "relative",
