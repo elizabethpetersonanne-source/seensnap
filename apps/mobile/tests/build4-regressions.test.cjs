@@ -29,7 +29,7 @@ test('sound intent survives player remounts but resets for another account and a
 test('native fullscreen preserves position, proportions and mute; inactive previews destroy their player',async()=>{
  const seeks=[],full=[];let screen,dim={width:390,height:844};
  const YT=React.forwardRef((props,ref)=>{React.useImperativeHandle(ref,()=>({getCurrentTime:async()=>42,seekTo:s=>seeks.push(s)}));return React.createElement('YT',props);});
- const {default:Player}=load('src/components/youtube-player.native.tsx',{'react-native':{View:'View',Text:'Text',Pressable:'Pressable',Modal:'Modal',ActivityIndicator:'Spinner',useWindowDimensions:()=>dim},'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})},'react-native-youtube-iframe':{default:YT},'@/lib/trailer-diagnostics':{trailerDiagnostic(){}},'@/constants/theme':{colors:{accent:'gold'}}});
+ const {default:Player}=load('src/components/youtube-player.native.tsx',{'react-native':{View:'View',Text:'Text',Pressable:'Pressable',Modal:'Modal',ActivityIndicator:'Spinner',useWindowDimensions:()=>dim},'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})},'@/components/native-youtube-embed':{default:YT},'@/lib/trailer-diagnostics':{trailerDiagnostic(){}},'@/constants/theme':{colors:{accent:'gold'}}});
  let props={videoKey:'one',isActive:true,muted:false,width:320,height:180,onFullScreenChange:f=>full.push(f)};
  await React.act(async()=>{screen=renderer.create(React.createElement(Player,props));});
  try {

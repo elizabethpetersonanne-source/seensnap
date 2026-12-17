@@ -1,0 +1,80 @@
+appId: com.seensnap.app
+name: Real SeenSnap screens with isolated synthetic account
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Use a test email instead"
+    timeout: 120000
+- tapOn: "Use a test email instead"
+- tapOn: "you@example.com"
+- inputText: "screenshot@capture.seensnap.invalid"
+- hideKeyboard
+- tapOn: "Continue with test email"
+- extendedWaitUntil:
+    visible: "SEENSNAP CONCIERGE"
+    timeout: 90000
+- waitForAnimationToEnd:
+    timeout: 10000
+- takeScreenshot: concierge
+- scrollUntilVisible:
+    element: "View your SceneDNA"
+    direction: DOWN
+    timeout: 20000
+- tapOn: "View your SceneDNA"
+- extendedWaitUntil:
+    visible: "Your taste, decoded."
+    timeout: 60000
+- waitForAnimationToEnd:
+    timeout: 10000
+- takeScreenshot: scenedna
+- tapOn: "Back"
+- scrollUntilVisible:
+    element: "FOR YOU"
+    direction: DOWN
+    timeout: 30000
+    centerElement: true
+- extendedWaitUntil:
+    visible: "Open details for .*"
+    timeout: 60000
+- swipe:
+    start: "50%,75%"
+    end: "50%,45%"
+    duration: 600
+- waitForAnimationToEnd:
+    timeout: 10000
+- takeScreenshot: discover
+- tapOn: "Swipe"
+- extendedWaitUntil:
+    visible: "Next Watch"
+    timeout: 90000
+- runFlow:
+    when:
+      visible: "Hide discovery filters"
+    commands:
+      - tapOn: "Hide discovery filters"
+- tapOn: "How to swipe"
+- extendedWaitUntil:
+    visible: "Flip .* to details"
+    timeout: 90000
+- waitForAnimationToEnd:
+    timeout: 10000
+- takeScreenshot: swipe
+- tapOn: "My Picks"
+- extendedWaitUntil:
+    visible: "Little Miss Sunshine"
+    timeout: 60000
+- waitForAnimationToEnd:
+    timeout: 10000
+- takeScreenshot: picks
+- tapOn: "Teams"
+- extendedWaitUntil:
+    visible: "Open Friday Film Club"
+    timeout: 60000
+- tapOn: "Open Friday Film Club"
+- extendedWaitUntil:
+    visible: ".*(Knives Out|The Grand Budapest Hotel|The Holdovers).*"
+    timeout: 60000
+- waitForAnimationToEnd:
+    timeout: 10000
+- takeScreenshot: teams

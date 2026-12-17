@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { View, Text, Pressable } from "react-native";
 import { trailerDiagnostic } from "@/lib/trailer-diagnostics";
 import { TrailerPlayback, TrailerProgress } from "@/lib/trailer-playback";
+import { youtubeEmbedUrl, YOUTUBE_REFERRER_POLICY } from "@/lib/youtube-embed";
 
 export type YoutubePlayerProps = {
   videoKey: string; isActive: boolean; muted: boolean; width: number; height: number;
@@ -18,7 +19,6 @@ type Player = {
   setSize(width: number, height: number): void; destroy(): void;
 };
 type PlayerAPI = { Player: new (element: HTMLElement, options: {
-  videoId: string; width: number; height: number; playerVars: Record<string, number | string>;
   events: { onReady(event: { target: Player }): void; onAutoplayBlocked(): void;
     onStateChange(event: { data: number }): void; onError(): void };
 }) => Player };
@@ -70,10 +70,15 @@ export default function YouTubePlayerComponent(props: YoutubePlayerProps) {
     const host = container.current;
     loadPlayer().then((api) => {
       if (cancelled || !host) return;
-      const mount = document.createElement("div"); host.appendChild(mount);
+      const mount = document.createElement("iframe");
+      mount.src = youtubeEmbedUrl(videoKey, window.location.origin, showControls);
+      mount.title = "YouTube trailer";
+      mount.width = String(latest.current.width); mount.height = String(latest.current.height);
+      mount.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+      mount.allowFullscreen = true; mount.referrerPolicy = YOUTUBE_REFERRER_POLICY;
+      mount.style.border = "0";
+      host.appendChild(mount);
       player.current = new api.Player(mount, {
-        videoId: videoKey, width: latest.current.width, height: latest.current.height,
-        playerVars: { playsinline: 1, rel: 0, controls: showControls ? 1 : 0, origin: window.location.origin },
         events: {
           onReady: ({ target }) => {
             if (cancelled) return;

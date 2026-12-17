@@ -24,7 +24,7 @@
 const slides = [
   ['discover','Your next\ngreat watch.','Films and series, picked around your taste.','Discover · populated For You'],
   ['swipe','A better way to find\nyour next watch.','Swipe through picks shaped by what you like.','Swipe · title and personal reason'],
-  ['concierge','Tell us\nthe mood.','Concierge helps you find what to watch next.','Concierge · real response and refinements'],
+  ['concierge','Start with\nyour mood.','Tell Concierge what you’re in the mood to watch.','Concierge · genuine starting screen'],
   ['scenedna','Your taste.\nYour SceneDNA.','See the signals behind your recommendations.','SceneDNA · real overview and evidence'],
   ['picks','Keep the good\nones close.','Save, rate and organize films and series.','My Picks · saved titles or rankings'],
   ['teams','Find your next\nwatch together.','Share picks with your Watch Teams.','Watch Team · authorized test content'],
@@ -52,7 +52,7 @@ function draw(canvas,index,draft=true){
  ctx.fillStyle='#F6F6F2';ctx.font=`700 ${(kind==='ipad'?70:88)*s}px Instrument`;
  slide[1].split('\n').forEach((line,row)=>ctx.fillText(line,margin,(top+row*(kind==='ipad'?78:100))*s));
  ctx.fillStyle='#B8BEC3';ctx.font=`400 ${31*s}px Instrument`;const subtitleBottom=wrap(ctx,slide[2],margin,(top+(kind==='ipad'?170:200))*s,w-2*margin,41*s);
- const footSpace=index===2?128*s:68*s;
+ const footSpace=68*s;
  const availableY=subtitleBottom+34*s,availableH=h-availableY-footSpace,availableW=w-2*margin;
  const ratio=capture?capture.image.width/capture.image.height:profiles[kind].sizes[0][0]/profiles[kind].sizes[0][1];
  const cw=Math.min(availableW,availableH*ratio),ch=cw/ratio,x=(w-cw)/2,y=availableY+(availableH-ch)/2;
@@ -61,7 +61,6 @@ function draw(canvas,index,draft=true){
    ctx.strokeStyle='#FFE60070';ctx.lineWidth=2*s;ctx.setLineDash([12*s,10*s]);ctx.strokeRect(x,y,cw,ch);ctx.setLineDash([]);
    ctx.fillStyle='#FFE600';ctx.textAlign='center';ctx.font=`700 ${30*s}px Instrument`;ctx.fillText('REAL NATIVE CAPTURE',w/2,y+ch*.45);ctx.font=`400 ${23*s}px Instrument`;wrap(ctx,slide[3],w/2,y+ch*.50,cw-50*s,32*s);ctx.fillStyle='#B8BEC3';ctx.fillText('Select your release screenshot below',w/2,y+ch*.60);ctx.textAlign='left';
  }
- if(index===2){ctx.fillStyle='#B8BEC3';ctx.font=`400 ${23*s}px Instrument`;wrap(ctx,'3 successful searches/month free. Unlimited personal-use Concierge with Premium.',margin,h-74*s,w-2*margin,30*s);}
  if(draft){ctx.save();ctx.translate(w/2,h*.63);ctx.rotate(-.18);ctx.fillStyle='rgba(8,11,14,.82)';ctx.fillRect(-w*.38,-35*s,w*.76,70*s);ctx.textAlign='center';ctx.fillStyle='#FFE600';ctx.font=`700 ${28*s}px Instrument`;ctx.fillText('DRAFT · NATIVE CAPTURE REVIEW REQUIRED',0,10*s);ctx.restore();}
 }
 function refresh(){cards.forEach((card,i)=>{draw(card.canvas,i);card.button.disabled=busy||!assetsReady||!approved.checked||!captures[device.value][i];const c=captures[device.value][i];card.status.textContent=c?`${c.name} · ${c.image.width} × ${c.image.height}`:'Waiting for actual native screenshot.';card.input.value='';});}

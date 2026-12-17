@@ -1,0 +1,188 @@
+name: Capture real native App Store screens
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/native-captures.yml"
+      - "apps/mobile/capture/**"
+      - "apps/mobile/scripts/capture-native.py"
+      - "apps/mobile/scripts/tests/test_capture_native.py"
+      - "apps/api/scripts/seed_native_capture.py"
+      - "apps/api/scripts/native_capture/**"
+      - "apps/api/tests/test_native_capture_fixture.py"
+      - "docs/app-store-assets/render-native-captures.cjs"
+      - "docs/app-store-assets/composition.html"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-captures-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    # Public-repository standard runner. No EAS build or Apple signing service.
+    runs-on: macos-15
+    timeout-minutes: 70
+    env:
+      CI: "1"
+      EXPO_NO_DOTENV: "1"
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:8000/api/v1
+      EXPO_PUBLIC_ENABLE_DEV_AUTH: "true"
+      EXPO_PUBLIC_ENABLE_PURCHASES: "false"
+      ENVIRONMENT: local
+      DATABASE_URL: postgresql+psycopg://seensnap_capture@127.0.0.1:55432/seensnap_capture
+      SEENSNAP_CAPTURE_FIXTURE: "1"
+      AGE_ELIGIBILITY_ENFORCED: "true"
+      BILLING_ENABLED: "false"
+      BETA_PREMIUM_AUTO_GRANT: "false"
+      DISCOVERY_STYLE_ENRICHMENT: "false"
+      CONCIERGE_AI_PROVIDER: ""
+      # This dummy token addresses only the isolated catalog fixture, never TMDB.
+      TMDB_API_KEY: local-capture-only
+      TMDB_BASE_URL: http://127.0.0.1:8001/3
+      APP_AUTH_SECRET: isolated-native-capture-fixture-only-not-a-production-secret
+      MAESTRO_CLI_NO_ANALYTICS: "1"
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/api/pyproject.toml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install actual application dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/capture-logs"
+          python -m unittest discover -s apps/mobile/scripts/tests -v
+          npm ci --no-audit --no-fund --prefix apps/mobile
+          pip install -e 'apps/api[dev]'
+          brew list postgresql@17 >/dev/null 2>&1 || brew install postgresql@17
+          echo "$(brew --prefix postgresql@17)/bin" >> "$GITHUB_PATH"
+      - name: Install pinned Maestro from its official release
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/maestro.zip" \
+            https://github.com/mobile-dev-inc/maestro/releases/download/cli-2.12.1/maestro.zip
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
+          echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
+      - name: Create isolated loopback database and seed synthetic account
+        run: |
+          initdb -U seensnap_capture --auth=trust -D "$RUNNER_TEMP/capture-postgres"
+          pg_ctl -D "$RUNNER_TEMP/capture-postgres" \
+            -l "$RUNNER_TEMP/capture-logs/postgres.log" \
+            -o '-h 127.0.0.1 -p 55432' start
+          createdb -h 127.0.0.1 -p 55432 -U seensnap_capture seensnap_capture
+          cd apps/api
+          alembic upgrade head
+          nohup python -m uvicorn scripts.native_capture.provider:app \
+            --host 127.0.0.1 --port 8001 \
+            > "$RUNNER_TEMP/capture-logs/catalog-fixture.log" 2>&1 < /dev/null &
+          python - <<'PY'
+          import time
+          import urllib.request
+          for attempt in range(30):
+              try:
+                  with urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2) as response:
+                      assert response.status == 200
+                  break
+              except Exception:
+                  if attempt == 29:
+                      raise
+                  time.sleep(1)
+          PY
+          python scripts/seed_native_capture.py
+      - name: Start the actual API and Metro on loopback only
+        run: |
+          (cd apps/api && nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > "$RUNNER_TEMP/capture-logs/api.log" 2>&1 < /dev/null &)
+          (cd apps/mobile && nohup npx expo start --localhost --port 8081 > "$RUNNER_TEMP/capture-logs/metro.log" 2>&1 < /dev/null &)
+          python - <<'PY'
+          import time
+          import urllib.request
+          for url in ('http://127.0.0.1:8000/openapi.json', 'http://127.0.0.1:8081/status'):
+              for attempt in range(60):
+                  try:
+                      with urllib.request.urlopen(url, timeout=2) as response:
+                          assert response.status == 200
+                      break
+                  except Exception:
+                      if attempt == 59:
+                          raise
+                      time.sleep(2)
+          PY
+      - name: Build committed native iOS app for Simulator
+        working-directory: apps/mobile
+        run: |
+          python scripts/prepare-native-ios.py
+          (cd ios && pod install) 2>&1 | tee "$RUNNER_TEMP/capture-logs/pods.log"
+          set -o pipefail
+          xcodebuild -workspace ios/SeenSnap.xcworkspace -scheme SeenSnap \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/seensnap-derived" \
+            CODE_SIGNING_ALLOWED=NO build \
+            2>&1 | tee "$RUNNER_TEMP/capture-logs/xcodebuild.log"
+      - name: Capture six real app screens on iPhone and iPad
+        run: |
+          python apps/mobile/scripts/capture-native.py \
+            --app "$RUNNER_TEMP/seensnap-derived/Build/Products/Debug-iphonesimulator/SeenSnap.app" \
+            --output "$RUNNER_TEMP/native-captures"
+      - name: Preserve original screenshots and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: seensnap-native-captures
+          path: ${{ runner.temp }}/native-captures
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve capture diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seensnap-native-capture-diagnostics
+          path: |
+            ${{ runner.temp }}/capture-logs
+            ${{ runner.temp }}/native-captures/maestro
+          if-no-files-found: warn
+          retention-days: 7
+
+  artwork:
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/download-artifact@v4
+        with:
+          name: seensnap-native-captures
+          path: native-captures
+      - name: Install screenshot layout renderer
+        run: |
+          npm install --prefix /tmp/seensnap-render playwright@1.58.2
+          /tmp/seensnap-render/node_modules/.bin/playwright install --with-deps chromium
+      - name: Frame actual native captures without changing their UI
+        env:
+          NODE_PATH: /tmp/seensnap-render/node_modules
+        run: |
+          node docs/app-store-assets/render-native-captures.cjs \
+            --captures native-captures --output app-store-artwork \
+            --expected-source-commit "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seensnap-app-store-artwork
+          path: app-store-artwork
+          if-no-files-found: error
+          retention-days: 14

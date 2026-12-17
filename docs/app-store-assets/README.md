@@ -13,6 +13,7 @@ The preview always shows a draft watermark; exported artwork omits it only after
 ## Included
 
 - `composition.html` — local storyboard and optional screenshot export.
+- `render-native-captures.cjs` — batch composition of actual native workflow captures, with input validation, contact sheets and provenance hashes. See `RENDER_NATIVE_CAPTURES.md`.
 - `APP_STORE_ASSETS.md` — sequence/copy, capture instructions, Apple source links and dimensions.
 - `branding/seensnap-mark-gold.png` — existing approved mark, unmodified bytes.
 - `fonts/` — exact Instrument Sans fonts used by the app, with licenses.
