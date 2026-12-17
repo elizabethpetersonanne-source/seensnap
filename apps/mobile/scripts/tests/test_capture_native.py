@@ -49,6 +49,16 @@ class NativeCaptureTests(unittest.TestCase):
         }}
         self.assertEqual(capture.choose_device(inventory, "iphone")["udid"], "newer")
 
+    def test_rejects_newer_runtime_than_active_xcode_sdk(self):
+        inventory = {"devices": {
+            "com.apple.CoreSimulator.SimRuntime.iOS-26-2": [device("iPhone 17", "too-new")],
+            "com.apple.CoreSimulator.SimRuntime.iOS-18-5": [device("iPhone 16 Pro", "compatible")],
+        }}
+        self.assertEqual(capture.choose_device(inventory, "iphone", "18.5")["udid"], "compatible")
+        self.assertEqual(capture.choose_device(inventory, "iphone", "26.2")["udid"], "too-new")
+        with self.assertRaises(RuntimeError):
+            capture.choose_device(inventory, "iphone", "17.5")
+
     def test_refuses_unavailable_or_wrong_screenshot_class(self):
         inventory = {"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-0": [
             device("iPhone 17", available=False), device("iPhone 17 Pro Max"), device("iPad mini (A17 Pro)")

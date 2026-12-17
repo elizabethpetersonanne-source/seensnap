@@ -69,20 +69,26 @@ def validate_simulator_entitlements(entitlements: dict) -> None:
         raise ValueError("Simulator app lacks its application identity for real Keychain access.")
 
 
-def choose_device(inventory: dict, family: str) -> dict:
+def choose_device(inventory: dict, family: str, sdk_version: str | None = None) -> dict:
     preferences = PHONE_PREFERENCES if family == "iphone" else TABLET_PREFERENCES
     candidates = []
+    sdk = tuple(int(part) for part in sdk_version.split(".")[:2]) if sdk_version else None
     for runtime, devices in inventory.get("devices", {}).items():
         if ".iOS-" not in runtime:
             continue
         version = tuple(int(part) for part in runtime.split(".iOS-")[-1].split("-"))
+        # Runner inventories can contain runtimes newer than the selected Xcode.
+        # XCTest from Xcode16/SDK18 must not drive an iOS26 device merely because
+        # simctl lists it. Keep the real app and its test driver SDK compatible.
+        if sdk and version[:2] > sdk:
+            continue
         for device in devices:
             if device.get("isAvailable") and device.get("name") in preferences:
                 candidates.append((preferences.index(device["name"]), tuple(-v for v in version), {
                     "name": device["name"], "runtime": runtime, "udid": device["udid"],
                 }))
     if not candidates:
-        raise RuntimeError(f"No supported {family} simulator available; do not resize an unrelated device capture.")
+        raise RuntimeError(f"No supported {family} simulator compatible with SDK {sdk_version} is available; do not resize an unrelated device capture.")
     return min(candidates, key=lambda candidate: candidate[:2])[2]
 
 
@@ -132,6 +138,7 @@ def main() -> None:
     mobile = Path(__file__).resolve().parents[1]
     args.output.mkdir(parents=True, exist_ok=False)
     inventory = json.loads(command("xcrun", "simctl", "list", "devices", "available", "--json", capture=True))
+    sdk_version = command("xcrun", "--sdk", "iphonesimulator", "--show-sdk-version", capture=True)
     manifest = {
         "schema_version": 1, "source_commit": source_commit,
         "capture_kind": "ios-simulator", "data_kind": "synthetic-fixture",
@@ -145,6 +152,7 @@ def main() -> None:
             "picks": "synthetic-account-real-saved-ratings-and-ranking",
             "teams": "fictitious-private-team-with-real-catalog-titles",
         },
+        "simulator_sdk": sdk_version,
         "xcode": command("xcodebuild", "-version", capture=True),
         "maestro": command("maestro", "--version", capture=True),
         "workflow_run": f"{os.environ.get('GITHUB_SERVER_URL', '')}/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}",
@@ -155,7 +163,8 @@ def main() -> None:
     manifest["native_archive_sha256"] = native_metadata["archive_sha256"]
     manifest["native_input_digest"] = native_metadata["native_input_digest"]
     for family in ("iphone", "ipad"):
-        device = choose_device(inventory, family)
+        device = choose_device(inventory, family, sdk_version)
+        print(f"Capturing {family}: {device['name']} on {device['runtime']} with SDK {sdk_version}", flush=True)
         udid = device["udid"]
         subprocess.run(["xcrun", "simctl", "shutdown", udid], capture_output=True, check=False)
         command("xcrun", "simctl", "erase", udid)

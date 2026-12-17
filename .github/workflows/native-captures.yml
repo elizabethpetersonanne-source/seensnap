@@ -263,8 +263,10 @@ jobs:
           name: seensnap-native-capture-diagnostics
           path: |
             ${{ runner.temp }}/capture-logs
-            ${{ runner.temp }}/native-captures/maestro
+            ${{ runner.temp }}/native-captures
+            ~/.maestro/tests
           if-no-files-found: warn
+          include-hidden-files: true
           retention-days: 7
 
   artwork:
