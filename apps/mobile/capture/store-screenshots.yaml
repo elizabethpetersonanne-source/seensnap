@@ -10,7 +10,15 @@ name: Real SeenSnap screens with isolated synthetic account
 - tapOn: "you@example.com"
 - inputText: "screenshot@capture.seensnap.invalid"
 - hideKeyboard
-- tapOn: "(?i)Continue with test email"
+- waitForAnimationToEnd:
+    timeout: 10000
+# The first native touch may only settle the keyboard/ScrollView. Retry the
+# same enabled button only if the real screen has not changed.
+- tapOn:
+    text: "(?i)Continue with test email"
+    enabled: true
+    retryTapIfNoChange: true
+- takeScreenshot: debug-after-sign-in-tap
 - extendedWaitUntil:
     visible: "SEENSNAP CONCIERGE"
     timeout: 90000

@@ -15,6 +15,25 @@ def device(name, udid="example", available=True):
 
 
 class NativeCaptureTests(unittest.TestCase):
+    def test_replay_requires_exact_source_native_inputs_and_archive(self):
+        metadata = {
+            "schema_version": 1, "source_commit": "a" * 40,
+            "configuration": "Debug", "platform": "iphonesimulator",
+            "api": "http://127.0.0.1:8000/api/v1",
+            "signing": "local-ad-hoc-no-Apple-certificate",
+            "native_input_paths": capture.NATIVE_INPUT_PATHS,
+            "native_input_digest": "b" * 64, "archive_sha256": "c" * 64,
+        }
+        capture.validate_replay_build(metadata, "a" * 40, "b" * 64, "c" * 64)
+        for key, value in {
+            "source_commit": "d" * 40, "configuration": "Release",
+            "api": "https://production.example/api/v1", "platform": "iphoneos",
+            "signing": "Apple Distribution", "native_input_paths": [],
+            "native_input_digest": "d" * 64, "archive_sha256": "d" * 64,
+        }.items():
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                capture.validate_replay_build({**metadata, key: value}, "a" * 40, "b" * 64, "c" * 64)
+
     def test_uses_simulated_application_identity_not_empty_signing_plist(self):
         capture.validate_simulator_entitlements({"application-identifier": "7Z8CYNB749.com.seensnap.app"})
         with self.assertRaises(ValueError):

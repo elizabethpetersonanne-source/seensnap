@@ -16,11 +16,49 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 
 SCREENS = ("discover", "swipe", "concierge", "scenedna", "picks", "teams")
 PHONE_PREFERENCES = ("iPhone 17", "iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro", "iPhone 15")
 TABLET_PREFERENCES = ("iPad Pro 13-inch (M5)", "iPad Pro 13-inch (M4)", "iPad Pro (12.9-inch) (6th generation)")
+NATIVE_INPUT_PATHS = ["apps/mobile/ios", "apps/mobile/package.json", "apps/mobile/package-lock.json",
+                      "apps/mobile/app.config.js", "apps/mobile/app.json", "apps/mobile/scripts/prepare-native-ios.py"]
 EXPECTED_SIZES = {"iphone": {(1206, 2622), (1179, 2556)}, "ipad": {(2064, 2752), (2048, 2732)}}
+
+
+def validate_replay_build(metadata: dict, expected_source: str, native_digest: str, archive_digest: str) -> None:
+    """Fail closed before reusing a Debug archive from this repository's CI."""
+    if not re.fullmatch(r"[0-9a-f]{40}", expected_source) or metadata.get("source_commit") != expected_source:
+        raise ValueError("Preserved simulator app source does not match the explicit replay request.")
+    if (metadata.get("schema_version") != 1 or metadata.get("configuration") != "Debug"
+            or metadata.get("platform") != "iphonesimulator"
+            or metadata.get("api") != "http://127.0.0.1:8000/api/v1"
+            or metadata.get("signing") != "local-ad-hoc-no-Apple-certificate"):
+        raise ValueError("Only the isolated locally signed Debug Simulator app may be replayed.")
+    if metadata.get("native_input_paths") != NATIVE_INPUT_PATHS or metadata.get("native_input_digest") != native_digest:
+        raise ValueError("Native inputs changed; request a fresh native build instead of replaying this app.")
+    if not re.fullmatch(r"[0-9a-f]{64}", archive_digest) or metadata.get("archive_sha256") != archive_digest:
+        raise ValueError("Preserved simulator archive digest does not match its source metadata.")
+
+
+def restore_simulator_build(artifact: Path, temporary: Path, expected_source: str) -> None:
+    metadata = json.loads((artifact / "simulator-build-source.json").read_text())
+    archive = artifact / "seensnap-simulator-app.tar.gz"
+    native_tree = subprocess.check_output(["git", "ls-tree", "-r", "HEAD", "--", *NATIVE_INPUT_PATHS])
+    validate_replay_build(metadata, expected_source, hashlib.sha256(native_tree).hexdigest(),
+                          hashlib.sha256(archive.read_bytes()).hexdigest())
+    destination = temporary / "seensnap-derived/Build/Products/Debug-iphonesimulator"
+    destination.mkdir(parents=True, exist_ok=False)
+    with tarfile.open(archive, "r:gz") as bundle:
+        members = bundle.getmembers()
+        if not members or any(Path(member.name).parts[0] != "SeenSnap.app" for member in members):
+            raise ValueError("Preserved archive contains files outside the expected app bundle.")
+        # data filtering rejects traversal, devices and escaping links while
+        # retaining ordinary bundle symlinks and executable permission bits.
+        bundle.extractall(destination, filter="data")
+    for name in ("seensnap-simulator-app.tar.gz", "simulator-build-source.json", "simulator-entitlements.plist"):
+        shutil.copyfile(artifact / name, temporary / name)
+    print(f"Reusing verified native Simulator archive from {expected_source}; current JavaScript comes from this checkout.")
 
 
 def validate_simulator_entitlements(entitlements: dict) -> None:
@@ -112,6 +150,10 @@ def main() -> None:
         "workflow_run": f"{os.environ.get('GITHUB_SERVER_URL', '')}/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}",
         "devices": {},
     }
+    native_metadata = json.loads((Path(os.environ["RUNNER_TEMP"]) / "simulator-build-source.json").read_text())
+    manifest["native_build_source_commit"] = native_metadata["source_commit"]
+    manifest["native_archive_sha256"] = native_metadata["archive_sha256"]
+    manifest["native_input_digest"] = native_metadata["native_input_digest"]
     for family in ("iphone", "ipad"):
         device = choose_device(inventory, family)
         udid = device["udid"]

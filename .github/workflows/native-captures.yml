@@ -22,6 +22,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: native-captures-${{ github.ref }}
@@ -55,6 +56,35 @@ jobs:
       MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
     steps:
       - uses: actions/checkout@v4
+      - name: Read explicit simulator replay request
+        id: replay
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          request = Path('apps/mobile/capture/replay-request.json')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              if not request.exists():
+                  output.write('enabled=false\n')
+              else:
+                  data = json.loads(request.read_text())
+                  if not isinstance(data.get('source_run'), int) or data['source_run'] < 1:
+                      raise SystemExit('Replay requires an explicit same-repository workflow run.')
+                  if not re.fullmatch('[0-9a-f]{40}', data.get('expected_native_source_sha', '')):
+                      raise SystemExit('Replay requires an exact native source commit.')
+                  output.write('enabled=true\n')
+                  output.write(f"source_run={data['source_run']}\n")
+                  output.write(f"source_sha={data['expected_native_source_sha']}\n")
+          PY
+      - uses: actions/download-artifact@v4
+        if: steps.replay.outputs.enabled == 'true'
+        with:
+          name: seensnap-simulator-app
+          path: ${{ runner.temp }}/preserved-simulator-app
+          run-id: ${{ steps.replay.outputs.source_run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -65,6 +95,19 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: apps/api/pyproject.toml
+      - name: Validate and restore the preserved native app
+        if: steps.replay.outputs.enabled == 'true'
+        env:
+          EXPECTED_NATIVE_SOURCE_SHA: ${{ steps.replay.outputs.source_sha }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import runpy
+          helpers = runpy.run_path('apps/mobile/scripts/capture-native.py')
+          temporary = Path(os.environ['RUNNER_TEMP'])
+          helpers['restore_simulator_build'](temporary / 'preserved-simulator-app', temporary, os.environ['EXPECTED_NATIVE_SOURCE_SHA'])
+          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -128,6 +171,7 @@ jobs:
                       time.sleep(2)
           PY
       - name: Build committed native iOS app for Simulator
+        if: steps.replay.outputs.enabled != 'true'
         working-directory: apps/mobile
         run: |
           python scripts/prepare-native-ios.py
@@ -140,6 +184,7 @@ jobs:
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES build \
             2>&1 | tee "$RUNNER_TEMP/capture-logs/xcodebuild.log"
       - name: Preserve built simulator app before runtime checks
+        if: steps.replay.outputs.enabled != 'true'
         run: |
           tar -czf "$RUNNER_TEMP/seensnap-simulator-app.tar.gz" \
             -C "$RUNNER_TEMP/seensnap-derived/Build/Products/Debug-iphonesimulator" SeenSnap.app
