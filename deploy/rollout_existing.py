@@ -280,6 +280,15 @@ def verify_preserved_configuration(before, candidate, requested_env, image):
     require(len(original.get("containers", [])) == len(updated.get("containers", [])) == 1,
             "Candidate container configuration changed unexpectedly.")
     old_container, new_container = original["containers"][0], updated["containers"][0]
+    # Cloud Run may generate a name on the Revision while leaving it absent
+    # from the Service template. With one container, omission is unambiguous.
+    # Normalize only that representation difference in these comparison copies;
+    # two explicit names (or an invalid name) must still compare exactly.
+    if ("name" in old_container) != ("name" in new_container):
+        named = old_container if "name" in old_container else new_container
+        name = named["name"]
+        if isinstance(name, str) and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", name):
+            named.pop("name")
     old_env = {entry["name"]: entry for entry in old_container.pop("env", [])}
     new_env = {entry["name"]: entry for entry in new_container.pop("env", [])}
     require(all(new_env.get(key) == {"name": key, "value": value} for key, value in requested_env.items()),

@@ -459,6 +459,88 @@ class RolloutSafetyTests(unittest.TestCase):
                 with patch.object(rollout, "cloud", return_value=revision), self.assertRaises(RuntimeError):
                     rollout.verify_serving_baseline(PROJECT, service, set())
 
+    def test_serving_baseline_accepts_generated_single_container_name_without_mutation(self):
+        service, _ = fixtures()
+        revision = {"metadata": {"name": "old-revision",
+            "labels": {"serving.knative.dev/service": rollout.SERVICE},
+            "annotations": copy.deepcopy(service["spec"]["template"]["metadata"]["annotations"])},
+            "spec": copy.deepcopy(service["spec"]["template"]["spec"])}
+        revision["spec"]["containers"][0]["name"] = "api-1"
+        original_service, original_revision = copy.deepcopy(service), copy.deepcopy(revision)
+        with patch.object(rollout, "cloud", return_value=revision) as cloud:
+            rollout.verify_serving_baseline(PROJECT, service, set())
+        cloud.assert_called_once_with(PROJECT, "run", "revisions", "describe", "old-revision", "--region=" + rollout.REGION)
+        self.assertEqual(service, original_service)
+        self.assertEqual(revision, original_revision)
+
+    def test_single_container_name_omission_is_symmetric_and_preserves_inputs(self):
+        for old_name, new_name in ((None, "api-1"), ("api-1", None), ("api-1", "api-1")):
+            with self.subTest(old_name=old_name, new_name=new_name):
+                before, _ = fixtures()
+                candidate = copy.deepcopy(before)
+                for resource, name in ((before, old_name), (candidate, new_name)):
+                    if name is not None:
+                        resource["spec"]["template"]["spec"]["containers"][0]["name"] = name
+                originals = copy.deepcopy((before, candidate))
+                rollout.verify_preserved_configuration(before, candidate, {}, IMAGE + ":old")
+                self.assertEqual((before, candidate), originals)
+
+    def test_single_container_name_normalization_rejects_explicit_or_invalid_differences(self):
+        for name in ("", None, 7, [], {}, "UPPER", "api_name", "-api", "api-", "a" * 64):
+            for named_side in ("before", "candidate"):
+                with self.subTest(name=name, named_side=named_side):
+                    before, _ = fixtures()
+                    candidate = copy.deepcopy(before)
+                    resource = before if named_side == "before" else candidate
+                    resource["spec"]["template"]["spec"]["containers"][0]["name"] = name
+                    with self.assertRaisesRegex(RuntimeError, "Runtime configuration changed"):
+                        rollout.verify_preserved_configuration(before, candidate, {}, IMAGE + ":old")
+        before, _ = fixtures()
+        candidate = copy.deepcopy(before)
+        before["spec"]["template"]["spec"]["containers"][0]["name"] = "api-1"
+        candidate["spec"]["template"]["spec"]["containers"][0]["name"] = "api-2"
+        with self.assertRaisesRegex(RuntimeError, "Runtime configuration changed"):
+            rollout.verify_preserved_configuration(before, candidate, {}, IMAGE + ":old")
+
+    def test_container_name_omission_does_not_hide_configuration_drift(self):
+        changes = (
+            (("spec", "containerConcurrency"), 80, "Runtime configuration changed"),
+            (("spec", "serviceAccountName"), "another@example.invalid", "Runtime configuration changed"),
+            (("spec", "timeoutSeconds"), 300, "Runtime configuration changed"),
+            (("spec", "containers", 0, "resources", "limits", "memory"), "1Gi", "Runtime configuration changed"),
+            (("spec", "containers", 0, "startupProbe"), {"tcpSocket": {"port": 8080}}, "Runtime configuration changed"),
+            (("spec", "containers", 0, "ports"), [{"containerPort": 9090}], "Runtime configuration changed"),
+            (("spec", "containers", 0, "command"), ["other-server"], "Runtime configuration changed"),
+            (("spec", "containers", 0, "args"), ["--other"], "Runtime configuration changed"),
+            (("spec", "containers", 0, "env", 0, "valueFrom", "secretKeyRef", "key"), "8", "Unrequested environment"),
+            (("spec", "containers", 0, "env", 6, "value"), "true", "Unrequested environment"),
+            (("metadata", "annotations", "run.googleapis.com/cloudsql-instances"), "other:region:db", "Candidate revision settings"),
+            (("metadata", "annotations", "run.googleapis.com/vpc-access-connector"), "other-connector", "Candidate revision settings"),
+        )
+        for path, value, message in changes:
+            with self.subTest(path=path):
+                before, _ = fixtures()
+                candidate = copy.deepcopy(before)
+                before["spec"]["template"]["spec"]["containers"][0]["name"] = "api-1"
+                target = candidate["spec"]["template"]
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = value
+                with self.assertRaisesRegex(RuntimeError, message):
+                    rollout.verify_preserved_configuration(before, candidate, {}, IMAGE + ":old")
+
+    def test_container_name_normalization_requires_exactly_one_container(self):
+        for old_count, new_count in ((0, 1), (1, 0), (2, 1), (1, 2), (2, 2)):
+            with self.subTest(old_count=old_count, new_count=new_count):
+                before, _ = fixtures()
+                candidate = copy.deepcopy(before)
+                before["spec"]["template"]["spec"]["containers"][0]["name"] = "api-1"
+                for resource, count in ((before, old_count), (candidate, new_count)):
+                    spec = resource["spec"]["template"]["spec"]
+                    spec["containers"] = spec["containers"] * count
+                with self.assertRaisesRegex(RuntimeError, "Candidate container configuration changed"):
+                    rollout.verify_preserved_configuration(before, candidate, {}, IMAGE + ":old")
+
     def test_serving_baseline_accepts_our_explicit_safety_candidate_but_keeps_secrets_fixed(self):
         service, _ = fixtures()
         revision = {"metadata": {"name": "old-revision", "labels": {"serving.knative.dev/service": rollout.SERVICE},
