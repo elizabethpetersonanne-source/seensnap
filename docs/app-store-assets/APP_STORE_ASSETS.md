@@ -20,8 +20,8 @@ The first three images should communicate discovery, personal taste and Concierg
 
 | Order / filename stem | Headline | Supporting line | Actual screen to capture |
 | --- | --- | --- | --- |
-| 01-discover | **Your next great watch.** | Films and series, picked around your taste. | Discover, scrolled to a populated For You section with relevant titles. Keep real navigation visible. |
-| 02-swipe | **A better way to find your next watch.** | Swipe through picks shaped by what you like. | Swipe with a fully loaded title, real SceneDNA information and a readable, evidence-based “Why it’s here.” Capture at rest, not a half-completed gesture. |
+| 01-discover | **Your next great watch.** | Explore films and series worth a closer look. | Discover with actual browsing content and navigation visible. The current native capture shows Trending; its caption does not claim that those titles are personalized. |
+| 02-swipe | **A better way to find your next watch.** | Browse picks. Save what catches your eye. | Swipe with a fully loaded title and real “Why it’s here.” Capture at rest. The current fixture truthfully says “Limited match data”; keep that visible and do not invent a match percentage or stronger taste evidence. |
 | 03-concierge | **Start with your mood.** | Tell Concierge what you’re in the mood to watch. | The genuine Discover Concierge starting screen, with its composer and available actions. The isolated capture environment has no AI provider: do not show fabricated results or refinements. A future result-based frame requires a real successful request on the intended release. |
 | 04-scenedna | **Your taste. Your SceneDNA.** | See the signals behind your recommendations. | SceneDNA overview populated from the capture account's real ratings/saves/swipes. Include the identity summary and signal evidence; no invented percentage or futuristic DNA dashboard. |
 | 05-picks | **Keep the good ones close.** | Save, rate and organize films and series. | My Picks / My Next Watch populated with saved titles; use the actual list or ranking view if that explains the benefit more clearly at thumbnail size. |
