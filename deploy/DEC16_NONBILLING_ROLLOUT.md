@@ -2,7 +2,13 @@
 
 This prepares the approved age, privacy and moderation work. It does **not** configure RevenueCat, enable billing, submit an app, or certify public launch. The latest live health check still identified `076568566f93c4f4d33e3332abbd951ac4f40fab`; the commands below re-read the actual serving configuration before proceeding.
 
-The replacement product source is **`1ded3828134f01b0e5d4a769f77df2917b85d375`** on `codex/app-store-launch-readiness`. It includes the reviewed fix that preserves sign-in credentials during transient server failures, superseding Build 6. Full CI run `49969752120` passed (395 API, 138 mobile and 44 deployment tests, migrations, typecheck and exports). EAS archive `dbdfe0fc-f8ca-45aa-a5ac-db0147b296b0` succeeded as version **1.0.0 (7)** from this exact source, with automatic submission off. It has not been uploaded or distributed. This is not a claim of device acceptance or deployment. The commands pin this exact source; do not substitute an older release or an arbitrary latest commit.
+The replacement product source is **`1ded3828134f01b0e5d4a769f77df2917b85d375`** on `codex/app-store-launch-readiness`. It includes the reviewed fix that preserves sign-in credentials during transient server failures, superseding Build 6. Full CI run `49969752120` passed (395 API, 138 mobile and 44 deployment tests, migrations, typecheck and exports). EAS archive `dbdfe0fc-f8ca-45aa-a5ac-db0147b296b0` succeeded as version **1.0.0 (7)** from this exact source, with automatic submission off. It has not been uploaded or distributed. This is not a claim of device acceptance or deployment. The commands below now pin deployment-helper correction `d38fff39cfdc588817c8cb6da7b18c5e6703aaa2`, whose application source is unchanged from Build 7. Do not substitute an older release or an arbitrary latest commit.
+
+## December 17 preflight correction
+
+The operator's rollout stopped during read-only preflight, before build, backup, migration or deployment. A follow-up comparison identified only `spec.containers.0.name`: present on the serving Revision, absent from the Service template. Both the serving and latest-ready revision were `seensnap-api-staging-beta-076568566f-1796004182`.
+
+Google documents container names as optional and automatically generated when omitted: https://docs.cloud.google.com/run/docs/reference/yaml/v1. The helper now normalizes this one-sided omission only for a single container and a valid nonempty DNS-label name, in comparison copies. Different explicit names, invalid values, multiple containers, runtime settings, secrets, billing, Cloud SQL and networking still fail their existing checks. **All 49 deployment safety tests passed locally**, including five new regression tests; independent review found no blocking issue. This fixes the observed false stop, not a claim of successful cloud rollout. No application or native asset changed, so this helper correction alone does not require rebuilding Build 7.
 
 ## Quick start: prepare the candidate only
 
@@ -13,7 +19,7 @@ After full CI for the pinned source passes, open an authenticated Google Cloud S
 ```bash
 (
 set -e
-SEENSNAP_RELEASE=1ded3828134f01b0e5d4a769f77df2917b85d375
+SEENSNAP_RELEASE=d38fff39cfdc588817c8cb6da7b18c5e6703aaa2
 cd ~/seensnap-release
 git diff --quiet
 git diff --cached --quiet
@@ -48,7 +54,7 @@ Leave it running until the final JSON receipt. Success must say **`promotion: no
 Open Google Cloud Shell for `seensnap-staging`. Existing release checkout and gcloud authentication are prerequisites. No Apple key or RevenueCat secret needs to be pasted for this operation.
 
 ```bash
-export SEENSNAP_RELEASE=1ded3828134f01b0e5d4a769f77df2917b85d375
+export SEENSNAP_RELEASE=d38fff39cfdc588817c8cb6da7b18c5e6703aaa2
 (
 set -e
 cd ~/seensnap-release
