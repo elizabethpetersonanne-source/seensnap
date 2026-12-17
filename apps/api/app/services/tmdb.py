@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.services.concierge_runtime import timeout_for
+from app.services.catalog_policy import is_adult_title
 from app.models.content import ContentAvailability, ContentTitle
 
 TMDB_IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w500"
@@ -157,6 +158,18 @@ def _upsert_title_from_tmdb_result(
             ContentTitle.content_type == media_type,
         )
     )
+    if item.get("adult") is True:
+        # Preserve a newly learned exclusion on existing records so cached
+        # collections cannot return them. Do not create adult catalog entries.
+        if title is not None:
+            title.metadata_raw = {**(title.metadata_raw or {}), "adult": True}
+            title.updated_at = datetime.now(timezone.utc)
+            db.flush()
+        return None
+    if is_adult_title(title) and not (complete and item.get("adult") is False):
+        # Cached/partial search data must not undo a later safety flag. Only
+        # an explicit fresh detail response can correct the classification.
+        return None
     if title is None:
         title = ContentTitle(tmdb_id=tmdb_id, content_type=media_type, title="Untitled", genres=[])
         db.add(title)
@@ -371,9 +384,11 @@ def refresh_streaming_options(db: Session, title: ContentTitle, region: str = "U
 
 
 def fetch_title_videos(title: ContentTitle, *, client: "httpx.Client | None" = None) -> list[dict[str, str]]:
-    """Fetch available videos (trailers, teasers, …) for a title from
+    """Fetch official YouTube trailers/teasers for a title from
     TMDB. Pass a shared `client` when calling in a loop so you reuse
     the connection pool — otherwise we build a one-shot client."""
+    if is_adult_title(title):
+        return []
     endpoint = f"/movie/{title.tmdb_id}/videos" if title.content_type == "movie" else f"/tv/{title.tmdb_id}/videos"
     if client is None:
         with httpx.Client(base_url=settings.tmdb_base_url, headers=_tmdb_headers(), timeout=timeout_for(10)) as c:
@@ -385,25 +400,26 @@ def fetch_title_videos(title: ContentTitle, *, client: "httpx.Client | None" = N
     results = response.json().get("results", [])
     videos: list[dict[str, str]] = []
     for item in results:
-        if item.get("site") != "YouTube":
+        if item.get("site") != "YouTube" or item.get("official") is not True:
             continue
         video_type = item.get("type", "")
-        if video_type not in {"Trailer", "Teaser", "Featurette", "Clip"}:
+        key = item.get("key")
+        if video_type not in {"Trailer", "Teaser"} or not isinstance(key, str) or not key.strip():
             continue
         videos.append({
-            "key": item.get("key", ""),
+            "key": key.strip(),
             "site": "YouTube",
             "type": video_type,
             "name": item.get("name", ""),
             "official": str(item.get("official", False)),
         })
-    # Sort: official trailers first, then teasers, then others
-    type_rank = {"Trailer": 0, "Teaser": 1, "Featurette": 2, "Clip": 3}
-    videos.sort(key=lambda v: (0 if v["official"] == "True" else 1, type_rank.get(v["type"], 9)))
+    videos.sort(key=lambda v: 0 if v["type"] == "Trailer" else 1)
     return videos
 
 
 def fetch_title_gallery(title: ContentTitle, limit: int = 12) -> list[dict[str, Any]]:
+    if is_adult_title(title):
+        return []
     meta = title.metadata_raw or {}
     data = meta.get("images") if _fresh_stamp(meta.get("_seensnap_details_at")) else None
     if not isinstance(data, dict):
@@ -452,12 +468,14 @@ def fetch_title_gallery(title: ContentTitle, limit: int = 12) -> list[dict[str, 
 
 def fetch_related_titles(db: Session, title: ContentTitle, limit: int = 10) -> list[ContentTitle]:
     from uuid import UUID
+    if is_adult_title(title):
+        return []
     cache = (title.metadata_raw or {}).get("_seensnap_related", {})
     if isinstance(cache, dict) and _fresh_stamp(cache.get("at"), hours=6):
         try:
             ids = [UUID(key) for key in cache["ids"]]
             by_id = {row.id: row for row in db.scalars(select(ContentTitle).where(ContentTitle.id.in_(ids))).all()}
-            return [by_id[key] for key in ids if key in by_id][:limit]
+            return [by_id[key] for key in ids if key in by_id and not is_adult_title(by_id[key])][:limit]
         except (ValueError, TypeError, KeyError):
             pass
     endpoint_root = "movie" if title.content_type == "movie" else "tv"
@@ -797,6 +815,8 @@ def fetch_person_details(person_id: int) -> dict[str, Any]:
     all_credits: list[dict[str, Any]] = []
     seen_ids: set[tuple[str, int]] = set()
     for credit in (credits_data.get("cast") or []) + (credits_data.get("crew") or []):
+        if credit.get("adult") is True:
+            continue
         cid = credit.get("id")
         if not isinstance(cid, int) or (credit.get("media_type", "movie"), cid) in seen_ids:
             continue

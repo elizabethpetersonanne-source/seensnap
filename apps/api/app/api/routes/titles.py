@@ -36,6 +36,7 @@ from app.services.tmdb import (
     search_titles as tmdb_search_titles,
 )
 from app.services.wikipedia import resolve_wikipedia_metadata
+from app.services.catalog_policy import is_adult_title
 
 router = APIRouter()
 
@@ -185,6 +186,8 @@ def get_title_by_tmdb_id(media_type: str, tmdb_id: int, db: DbSession, current_u
             ContentTitle.content_type == content_type,
         )
     )
+    if is_adult_title(title):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Title not found")
     if title is None:
         title = ContentTitle(
             tmdb_id=tmdb_id,
@@ -202,6 +205,8 @@ def get_title_by_tmdb_id(media_type: str, tmdb_id: int, db: DbSession, current_u
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="TMDB title lookup failed") from exc
     db.commit()
 
+    if is_adult_title(title):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Title not found")
     try:
         gallery = fetch_title_gallery(title, limit=14)
     except (TmdbConfigurationError, httpx.HTTPError):
@@ -218,7 +223,7 @@ def get_title_by_tmdb_id(media_type: str, tmdb_id: int, db: DbSession, current_u
 @router.get("/{title_id}", response_model=TitleResponse)
 def get_title(title_id: UUID, db: DbSession, enrich: bool = True, current_user: OptionalCurrentUser = None, include_related: bool = True) -> TitleResponse:
     title = db.scalar(select(ContentTitle).where(ContentTitle.id == title_id))
-    if title is None:
+    if title is None or is_adult_title(title):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Title not found")
 
     if not enrich:
@@ -235,6 +240,8 @@ def get_title(title_id: UUID, db: DbSession, enrich: bool = True, current_user: 
         title = refresh_title_details(db, title)
     except (TmdbConfigurationError, httpx.HTTPError):
         pass
+    if is_adult_title(title):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Title not found")
     try:
         wikipedia_metadata = resolve_wikipedia_metadata(
             title=title.title,
@@ -262,7 +269,7 @@ def get_title(title_id: UUID, db: DbSession, enrich: bool = True, current_user: 
 
 def _related_candidates(db, title, current_user):
     try:
-        rows = fetch_related_titles(db, title, limit=30)
+        rows = [row for row in fetch_related_titles(db, title, limit=30) if not is_adult_title(row)]
         from app.services.related_titles import rank_related_titles
         return rank_related_titles(db, current_user.id if current_user else None, title, rows)
     except (TmdbConfigurationError, httpx.HTTPError):
@@ -272,7 +279,7 @@ def _related_candidates(db, title, current_user):
 @router.get("/{title_id}/related", response_model=list[RelatedTitleResponse])
 def get_related_titles(title_id: UUID, db: DbSession, current_user: OptionalCurrentUser = None):
     title = db.get(ContentTitle, title_id)
-    if title is None:
+    if title is None or is_adult_title(title):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Title not found")
     return [RelatedTitleResponse(id=row.id, title=row.title, content_type=row.content_type,
         poster_url=row.poster_url, release_date=row.release_date)
@@ -282,7 +289,7 @@ def get_related_titles(title_id: UUID, db: DbSession, current_user: OptionalCurr
 @router.get("/{title_id}/videos")
 def get_title_videos(title_id: UUID, db: DbSession) -> list[dict]:
     title = db.scalar(select(ContentTitle).where(ContentTitle.id == title_id))
-    if title is None:
+    if title is None or is_adult_title(title):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Title not found")
     try:
         return fetch_title_videos(title)
@@ -293,7 +300,7 @@ def get_title_videos(title_id: UUID, db: DbSession) -> list[dict]:
 @router.get("/{title_id}/streaming-options", response_model=list[StreamingOptionResponse])
 def get_streaming_options(title_id: UUID, db: DbSession) -> list[StreamingOptionResponse]:
     title = db.scalar(select(ContentTitle).where(ContentTitle.id == title_id))
-    if title is None:
+    if title is None or is_adult_title(title):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Title not found")
 
     try:

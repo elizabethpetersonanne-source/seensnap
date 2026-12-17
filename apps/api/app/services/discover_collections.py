@@ -15,6 +15,7 @@ from app.models.user import UserProfile
 from app.services.tmdb import _tmdb_headers, _upsert_title_from_tmdb_result, _fetch_genre_map, TmdbConfigurationError
 from app.services.title_compatibility import scorer_for_user
 from app.services.discovery_decisions import excluded_title_ids
+from app.services.catalog_policy import is_adult_title
 
 
 @lru_cache(maxsize=128)
@@ -61,7 +62,7 @@ def source_page(db, key, media, region, page, *, release_connection=False):
         if kind not in ("movie", "tv"):
             continue
         row = _upsert_title_from_tmdb_result(db, {**item, "media_type": kind})
-        if row and row.poster_url:
+        if row and row.poster_url and not is_adult_title(row):
             rows.append(row)
     return rows, page < min(500, int(payload.get("total_pages") or page))
 
@@ -78,7 +79,7 @@ def source_landing(db, user_id, key, media, limit, region=None):
     rows = []
     for page in range(1, 4):
         found, more = source_page(db, key, media, region, page, release_connection=True)
-        rows.extend(found)
+        rows.extend(row for row in found if not is_adult_title(row))
         if len(rows) >= limit or not more:
             break
     result = dict(
@@ -130,7 +131,7 @@ def collection_page(db, user_id, key, media="movie", cursor=None, limit=20):
                     ContentTitle.id.in_([UUID(item["id"]) for item in response["items"]])
                 )
             ).all()
-            by_id = {str(t.id): t for t in rows if t.id not in excluded}
+            by_id = {str(t.id): t for t in rows if t.id not in excluded and not is_adult_title(t)}
             scorer = scorer_for_user(db, user_id, by_id.values())
             response["items"] = [item for item in response["items"] if item["id"] in by_id]
             for item in response["items"]:
@@ -159,26 +160,29 @@ def collection_page(db, user_id, key, media="movie", cursor=None, limit=20):
         db.add(session)
         db.flush()
     state = copy.deepcopy(session.state)
-    # Continue the real TMDB source; never pad with unrelated local titles.
-    for _ in range(3):
-        if len(state["pending"]) >= limit or not state["more"]:
+    excluded = excluded_title_ids(db, user_id) if key == "for-you" else set()
+    items = []
+    pages_fetched = 0
+    # Re-check cached IDs before counting them toward the page. Continue the
+    # real source when exclusions leave gaps, within the existing 3-page cap.
+    while len(items) < limit:
+        while state["pending"] and len(items) < limit:
+            key_id = state["pending"].pop(0)
+            state["served"].append(key_id)
+            title = db.get(ContentTitle, UUID(key_id))
+            if title is not None and title.id not in excluded and not is_adult_title(title):
+                items.append(title)
+        if len(items) >= limit or not state["more"] or pages_fetched >= 3:
             break
         rows, more = source_page(db, key, media, region, state["page"])
         seen = set(state["pending"]) | set(state["served"])
         for row in rows:
-            if str(row.id) not in seen:
+            if str(row.id) not in seen and not is_adult_title(row):
                 state["pending"].append(str(row.id))
                 seen.add(str(row.id))
         state["more"] = more
         state["page"] += 1
-    excluded = excluded_title_ids(db, user_id) if key == "for-you" else set()
-    items = []
-    while state["pending"] and len(items) < limit:
-        key_id = state["pending"].pop(0)
-        state["served"].append(key_id)
-        title = db.get(ContentTitle, UUID(key_id))
-        if title is not None and title.id not in excluded:
-            items.append(title)
+        pages_fetched += 1
     scorer = scorer_for_user(db, user_id, items)
     result_items = []
     for title in items:

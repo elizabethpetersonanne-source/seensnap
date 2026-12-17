@@ -2,17 +2,28 @@ name: Capture real native App Store screens
 
 on:
   workflow_dispatch:
-  pull_request:
+  # A PR path filter evaluates the accumulated PR diff, so unrelated later
+  # commits would restart this expensive native job. Push paths evaluate only
+  # this push; manual dispatch is available after the workflow reaches main.
+  push:
+    branches:
+      - codex/app-store-launch-readiness
+      - main
     paths:
-      - ".github/workflows/native-captures.yml"
       - "apps/mobile/capture/**"
       - "apps/mobile/scripts/capture-native.py"
       - "apps/mobile/scripts/tests/test_capture_native.py"
+      - "apps/mobile/app/**"
+      - "apps/mobile/src/**"
+      - "apps/mobile/assets/**"
+      - "apps/mobile/ios/**"
+      - "apps/mobile/app.json"
+      - "apps/mobile/app.config.js"
+      - "apps/mobile/package.json"
+      - "apps/mobile/package-lock.json"
       - "apps/api/scripts/seed_native_capture.py"
       - "apps/api/scripts/native_capture/**"
       - "apps/api/tests/test_native_capture_fixture.py"
-      - "docs/app-store-assets/render-native-captures.cjs"
-      - "docs/app-store-assets/composition.html"
 
 permissions:
   contents: read

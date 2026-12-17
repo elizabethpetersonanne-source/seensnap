@@ -86,6 +86,7 @@ The Concierge frame intentionally shows its actual **starting screen**, without 
 
 - Open both `REVIEW_*_contact-sheet.png` files to check sequencing and consistent spacing.
 - Inspect every full-size `en-US_*.png`: correct page, readable content, no errors/loading overlays, no unrelated personal account data, no unimplemented benefit or misleading match claim.
+- The compact tablet header keeps the complete iPad screenshot at approximately 62–63% of the canvas area. Its first frame places the large mark beside the headline; the phone uses approximately 55–59%. These geometry checks do not replace visual inspection of actual rendered captures.
 - Preserve the original native capture artifact. `artwork-manifest.json` links every output to its capture hash, source commit, device/runtime and layout/font/brand hashes.
 - Verify the six screens against the final intended public build and confirm image/content rights before public upload. Synthetic-fixture captures are genuine native UI rendered with controlled test data; they are not evidence of live server acceptance.
 - Upload only selected full-size artwork after review. Contact sheets, manifests and source captures are supporting review material.

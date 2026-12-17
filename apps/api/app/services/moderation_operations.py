@@ -18,6 +18,8 @@ from app.models.user import User, UserProfile
 
 def report_target(report: Report) -> tuple[str, UUID]:
     kind = report.target_kind
+    if kind == "legacy":
+        raise ValueError("Legacy report target is ambiguous. Inspect the report, then use an explicitly reviewed target or dismiss it; do not infer profile removal.")
     value = {"comment": report.comment_id, "story": report.story_id,
              "post": report.feed_event_id, "profile": report.reported_user_id}.get(kind)
     if value is not None:
@@ -32,10 +34,28 @@ def inspect_report(db, report_id: UUID):
         raise ValueError("Report not found")
     result = {"id": str(report.id), "status": report.status, "reason": report.reason,
               "notes": report.notes, "created_at": report.created_at.isoformat()}
+    if report.target_kind == "legacy":
+        # A reported comment may have been deleted while its parent post ID
+        # remains. Show surviving context for human review without choosing a
+        # new destructive target on the reporter's behalf.
+        context = []
+        for kind, model, target_id in (("comment", FeedComment, report.comment_id),
+            ("story", SocialStory, report.story_id), ("post", FeedEvent, report.feed_event_id),
+            ("profile", UserProfile, report.reported_user_id)):
+            target = db.get(model, target_id) if target_id else None
+            if target is None:
+                continue
+            content = (target.body if kind == "comment" else target.caption if kind == "story"
+                       else target.payload if kind == "post" else
+                       {"username": target.username, "display_name": target.display_name,
+                        "bio": target.bio, "avatar_url": target.avatar_url})
+            context.append({"type": kind, "id": str(target_id), "content": content})
+        return {**result, "target_type": "legacy", "requires_explicit_target_review": True,
+                "remaining_context": context}
     try:
         kind, target_id = report_target(report)
     except ValueError:
-        return {**result, "content": "No longer exists"}
+        return {**result, "content": "Target missing or legacy target requires explicit review"}
     model = {"comment": FeedComment, "story": SocialStory, "post": FeedEvent, "profile": UserProfile}[kind]
     target = db.get(model, target_id)
     if target is None:

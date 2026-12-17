@@ -155,7 +155,8 @@ def _compute_seensnap_trending(db: Session, limit: int = 20) -> tuple[list[Conte
 
     rows = db.scalars(select(ContentTitle).where(ContentTitle.id.in_(sorted_ids))).all()
     id_order = {str(r.id): i for i, r in enumerate(rows)}
-    ordered = sorted(rows, key=lambda r: id_order.get(str(r.id), 999))
+    from app.services.catalog_policy import is_adult_title
+    ordered = sorted((row for row in rows if not is_adult_title(row)), key=lambda r: id_order.get(str(r.id), 999))
     return ordered, source_mode
 
 

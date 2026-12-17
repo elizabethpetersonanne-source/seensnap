@@ -397,7 +397,9 @@ class Report(Base):
     feed_event_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feed_events.id", ondelete="SET NULL"))
     comment_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feed_comments.id", ondelete="SET NULL"))
     story_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("social_stories.id", ondelete="SET NULL"))
-    target_kind: Mapped[str] = mapped_column(String(32), default="profile", server_default="profile")
+    # Older API revisions omit this column. Never interpret their ambiguous
+    # user-only/deleted-content reports as an instruction to remove a profile.
+    target_kind: Mapped[str] = mapped_column(String(32), default="legacy", server_default="legacy")
     reason: Mapped[str] = mapped_column(String(32))
     notes: Mapped[str | None] = mapped_column(String(1000))
     status: Mapped[str] = mapped_column(String(16), default="open")

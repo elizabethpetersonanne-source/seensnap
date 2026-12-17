@@ -202,6 +202,40 @@ def test_removed_target_never_falls_back_to_removing_profile():
         report_target(report)
 
 
+def test_old_api_reports_after_migration_keep_content_target_without_profile_fallback(db, people):
+    from sqlalchemy import bindparam, text
+    from sqlalchemy.dialects.postgresql import UUID
+    owner, viewer, _ = people
+    post = create_social_post(db, owner.id, post_type="title_share", caption="Legacy report", visibility="public")
+    report_id = uuid4()
+    # Deliberately omit target_kind, as the still-serving old API does after
+    # a candidate rollout has migrated the shared database.
+    statement = text("INSERT INTO reports (id, reporter_user_id, reported_user_id, feed_event_id, reason, status) VALUES (:id, :reporter, :owner, :post, 'spam', 'open')")
+    statement = statement.bindparams(*(bindparam(name, type_=UUID(as_uuid=True)) for name in ("id", "reporter", "owner", "post")))
+    db.execute(statement, {"id": report_id, "reporter": viewer.id, "owner": owner.id, "post": post.id})
+    db.commit()
+    report = db.get(Report, report_id)
+    assert report.target_kind == "legacy"
+    with pytest.raises(ValueError, match="ambiguous"):
+        report_target(report)
+    review = inspect_report(db, report_id)
+    assert review["requires_explicit_target_review"]
+    assert review["remaining_context"][0]["id"] == str(post.id)
+    current = create_report(db, viewer.id, feed_event_id=post.id, reason="spam")
+    assert current.id != report.id and current.target_kind == "post"
+    report.feed_event_id = None
+    db.commit()
+    with pytest.raises(ValueError, match="ambiguous"):
+        resolve_report(db, report_id=report_id, action="remove", operator="reviewer", rationale="Review after old content disappeared")
+    assert db.get(UserProfile, owner.id).display_name == "Member"
+
+
+def test_ambiguous_legacy_user_report_needs_explicit_target_review():
+    report = Report(target_kind="legacy", reported_user_id=uuid4())
+    with pytest.raises(ValueError, match="do not infer profile"):
+        report_target(report)
+
+
 def test_retrying_block_cannot_unblock_the_person(db, people):
     from app.models.social import Block
     actor, target, _ = people

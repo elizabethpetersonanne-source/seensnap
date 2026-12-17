@@ -170,8 +170,11 @@ def get_feed(db, user_id, *, preferred_type=None, genre=None, cursor=None, limit
             rows = db.scalars(select(ContentTitle).where(ContentTitle.id.in_([
                 UUID(item.get("title_id") or item["title"]["id"]) for item in response["items"]
             ]))).all()
-            scorer = scorer_for_user(db, user_id, rows)
+            from app.services.catalog_policy import is_adult_title
+            rows = [row for row in rows if not is_adult_title(row)]
             rows_by_id = {str(row.id): row for row in rows}
+            response["items"] = [item for item in response["items"] if str(item.get("title_id") or item["title"]["id"]) in rows_by_id]
+            scorer = scorer_for_user(db, user_id, rows)
             matches = {str(row.id):scorer.score(row).model_dump(mode="json") for row in rows}
             current_sources = source_labels(*private_sources(db, user_id, excluded))
             for item in response["items"]:

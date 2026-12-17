@@ -623,8 +623,10 @@ def create_report(
         raise ValueError("User not found")
     # A retry must not generate duplicate moderation work. Notes are retained
     # from the first report; reporters can add context through support.
+    target_kind = "comment" if comment_id else "story" if story_id else "post" if feed_event_id else "profile"
     existing = db.scalar(select(Report).where(
         Report.reporter_user_id == reporter_id, Report.status == "open",
+        Report.target_kind == target_kind,
         Report.reported_user_id == reported_user_id,
         Report.feed_event_id == feed_event_id, Report.comment_id == comment_id,
         Report.story_id == story_id,
@@ -644,7 +646,7 @@ def create_report(
         feed_event_id=feed_event_id,
         comment_id=comment_id,
         story_id=story_id,
-        target_kind="comment" if comment_id else "story" if story_id else "post" if feed_event_id else "profile",
+        target_kind=target_kind,
         reason=reason,
         notes=(notes or "")[:1000] or None,
         status="open",

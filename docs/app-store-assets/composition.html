@@ -38,22 +38,25 @@ function message(text,error=false){globalStatus.textContent=text;globalStatus.cl
 function wrap(ctx,text,x,y,max,line){let words=text.split(' '),buffer='';for(const word of words){const next=buffer?buffer+' '+word:word;if(buffer&&ctx.measureText(next).width>max){ctx.fillText(buffer,x,y);y+=line;buffer=word;}else buffer=next;}if(buffer)ctx.fillText(buffer,x,y);return y+line;}
 function rounded(ctx,x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
 function draw(canvas,index,draft=true){
- const kind=device.value,{w,h}=profiles[kind],s=w/1206,slide=slides[index],capture=captures[kind][index];
+ const kind=device.value,{w,h}=profiles[kind],isPad=kind==='ipad',s=isPad?1:w/1206,slide=slides[index],capture=captures[kind][index];
  canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d',{alpha:false});ctx.fillStyle='#080B0E';ctx.fillRect(0,0,w,h);
  if(assets.background){const scale=Math.max(w/assets.background.width,h/assets.background.height);ctx.globalAlpha=.26;ctx.drawImage(assets.background,(w-assets.background.width*scale)/2,(h-assets.background.height*scale)/2,assets.background.width*scale,assets.background.height*scale);ctx.globalAlpha=1;}
  const shade=ctx.createLinearGradient(0,0,w,h);shade.addColorStop(0,'rgba(8,11,14,.1)');shade.addColorStop(1,'rgba(8,11,14,.92)');ctx.fillStyle=shade;ctx.fillRect(0,0,w,h);
- const margin=82*s,logoW=(index===0?(kind==='ipad'?140:190):88)*s,logoH=logoW*704/768;
+ // Tablet headers use native-pixel metrics rather than scaling the phone's
+ // vertical spacing by 1.71. A full iPad capture occupies about 62–63% of
+ // the canvas; the first frame places its large mark beside the headline.
+ const margin=(isPad?132:82)*s,logoW=(isPad?(index===0?240:96):(index===0?190:88))*s,logoH=logoW*704/768;
  if(assets.logo)ctx.drawImage(assets.logo,margin,48*s,logoW,logoH);
- ctx.fillStyle='#FFE600';ctx.font=`700 ${25*s}px Instrument`;ctx.fillText('SEENSNAP',index===0?margin+215*s:margin+110*s,105*s);
+ const brandX=margin+(isPad?(index===0?280:120):(index===0?215:110))*s;
+ ctx.fillStyle='#FFE600';ctx.font=`700 ${25*s}px Instrument`;ctx.fillText('SEENSNAP',brandX,105*s);
  ctx.textAlign='right';ctx.fillStyle='#B8BEC3';ctx.font=`400 ${22*s}px Instrument`;ctx.fillText(String(index+1).padStart(2,'0')+' / 06',w-margin,105*s);ctx.textAlign='left';
- // Keep a minimum clear gap beneath the first frame's larger mark, including
- // the full font ascent. The iPad uses a smaller mark to retain a large capture.
- const top=kind==='ipad'?(index===0?270:225):(index===0?340:270);
- ctx.fillStyle='#F6F6F2';ctx.font=`700 ${(kind==='ipad'?70:88)*s}px Instrument`;
- slide[1].split('\n').forEach((line,row)=>ctx.fillText(line,margin,(top+row*(kind==='ipad'?78:100))*s));
- ctx.fillStyle='#B8BEC3';ctx.font=`400 ${31*s}px Instrument`;const subtitleBottom=wrap(ctx,slide[2],margin,(top+(kind==='ipad'?170:200))*s,w-2*margin,41*s);
+ const top=isPad?(index===0?220:240):(index===0?330:270),headlineX=isPad&&index===0?brandX:margin;
+ ctx.fillStyle='#F6F6F2';ctx.font=`700 ${(isPad?94:88)*s}px Instrument`;
+ slide[1].split('\n').forEach((line,row)=>ctx.fillText(line,headlineX,(top+row*(isPad?106:100))*s));
+ const subtitleY=isPad?(index===0?414:434):top+200;
+ ctx.fillStyle='#B8BEC3';ctx.font=`400 ${(isPad?42:31)*s}px Instrument`;const subtitleBottom=wrap(ctx,slide[2],margin,subtitleY*s,w-2*margin,(isPad?52:41)*s);
  const footSpace=68*s;
- const availableY=subtitleBottom+34*s,availableH=h-availableY-footSpace,availableW=w-2*margin;
+ const availableY=subtitleBottom+(isPad?32:34)*s,availableH=h-availableY-footSpace,availableW=w-2*margin;
  const ratio=capture?capture.image.width/capture.image.height:profiles[kind].sizes[0][0]/profiles[kind].sizes[0][1];
  const cw=Math.min(availableW,availableH*ratio),ch=cw/ratio,x=(w-cw)/2,y=availableY+(availableH-ch)/2;
  ctx.save();ctx.shadowColor='rgba(0,0,0,.75)';ctx.shadowBlur=50*s;ctx.shadowOffsetY=20*s;ctx.fillStyle='#0E1317';rounded(ctx,x-4*s,y-4*s,cw+8*s,ch+8*s,26*s);ctx.fill();ctx.restore();
