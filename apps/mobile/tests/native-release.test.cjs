@@ -27,7 +27,7 @@ test('a rejected startup font load still opens the app instead of spinning forev
     '@expo-google-fonts/bodoni-moda', '@expo-google-fonts/ibm-plex-mono',
     '@/lib/return-path', '@/components/detail-navigation', '@/components/did-you-watch-prompt',
     '@/lib/api', '@/lib/backdrop-pool', '@/lib/onboarding', '@/lib/unread-notifications',
-    '@/lib/unread-messages', '@/lib/notifications', '@/components/age-eligibility-gate',
+    '@/lib/unread-messages', '@/lib/notifications', '@/components/age-eligibility-gate', '@/components/session-recovery-boundary',
   ].map(name => [name, {}]));
   const mod = load('app/_layout.tsx', {
     ...mocks, react: React, 'react/jsx-runtime': require('react/jsx-runtime'),

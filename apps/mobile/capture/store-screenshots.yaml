@@ -10,7 +10,7 @@ name: Real SeenSnap screens with isolated synthetic account
 - tapOn: "you@example.com"
 - inputText: "screenshot@capture.seensnap.invalid"
 - hideKeyboard
-- tapOn: "Continue with test email"
+- tapOn: "(?i)Continue with test email"
 - extendedWaitUntil:
     visible: "SEENSNAP CONCIERGE"
     timeout: 90000

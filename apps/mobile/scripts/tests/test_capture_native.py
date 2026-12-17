@@ -15,6 +15,13 @@ def device(name, udid="example", available=True):
 
 
 class NativeCaptureTests(unittest.TestCase):
+    def test_uses_simulated_application_identity_not_empty_signing_plist(self):
+        capture.validate_simulator_entitlements({"application-identifier": "7Z8CYNB749.com.seensnap.app"})
+        with self.assertRaises(ValueError):
+            capture.validate_simulator_entitlements({})
+        with self.assertRaises(ValueError):
+            capture.validate_simulator_entitlements({"application-identifier": "FAKETEAMID.com.unrelated.app"})
+
     def test_preferred_phone_uses_latest_available_runtime(self):
         inventory = {"devices": {
             "com.apple.CoreSimulator.SimRuntime.iOS-18-0": [device("iPhone 16 Pro", "older")],

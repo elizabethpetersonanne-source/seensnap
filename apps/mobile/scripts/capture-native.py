@@ -23,6 +23,14 @@ TABLET_PREFERENCES = ("iPad Pro 13-inch (M5)", "iPad Pro 13-inch (M4)", "iPad Pr
 EXPECTED_SIZES = {"iphone": {(1206, 2622), (1179, 2556)}, "ipad": {(2064, 2752), (2048, 2732)}}
 
 
+def validate_simulator_entitlements(entitlements: dict) -> None:
+    """Validate Xcode's *Simulated.xcent, not its empty Simulator code-sign plist."""
+    identifier = entitlements.get("application-identifier", "")
+    groups = entitlements.get("keychain-access-groups", [])
+    if not identifier.endswith(".com.seensnap.app") and not any(group.endswith(".com.seensnap.app") for group in groups):
+        raise ValueError("Simulator app lacks its application identity for real Keychain access.")
+
+
 def choose_device(inventory: dict, family: str) -> dict:
     preferences = PHONE_PREFERENCES if family == "iphone" else TABLET_PREFERENCES
     candidates = []

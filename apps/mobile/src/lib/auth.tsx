@@ -23,7 +23,6 @@ const SESSION_TOKEN_KEY = "session_token";
 const SESSION_USER_KEY = "session_user";
 const EXPLICIT_SIGN_OUT_KEY = "auth_signed_out";
 export const DEV_AUTH_ENABLED = __DEV__ && process.env.EXPO_PUBLIC_ENABLE_DEV_AUTH === "true";
-const DEMO_EMAILS = new Set(["demo@seensnap.app", "seensnap.demo@demo.seensnap.local"]);
 const DEMO_SESSION_TOKEN = "expo-go-demo-session";
 
 type SessionUser = {
@@ -51,6 +50,8 @@ const EXPO_GO_FALLBACK_USER: SessionUser = {
 
 type AuthContextValue = {
   isLoading: boolean;
+  sessionRecovery: "checking" | "retry" | null;
+  retrySession: () => Promise<void>;
   sessionToken: string | null;
   user: SessionUser | null;
   isExpoGo: boolean;
@@ -62,13 +63,17 @@ type AuthContextValue = {
   signOut: () => Promise<void>;
   confirmAge: (over18: boolean) => Promise<void>;
   refreshSessionUser: () => Promise<void>;
-  updateSessionUser: (next: Partial<SessionUser>) => Promise<void>;
+  updateSessionUser: (next: Partial<Pick<SessionUser, "display_name" | "avatar_url">>) => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: PropsWithChildren) {
   const [isLoading, setIsLoading] = useState(true);
+  const [sessionRecovery, setSessionRecovery] = useState<"checking" | "retry" | null>("checking");
+  const sessionGeneration = useRef(0);
+  const sessionWrites = useRef<Promise<void>>(Promise.resolve());
+  const pendingSignOut = useRef(false);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
   const isExpoGo = Constants.appOwnership === "expo";
@@ -111,111 +116,110 @@ export function AuthProvider({ children }: PropsWithChildren) {
     };
   }
 
-  async function persistSession(session: SessionResponse) {
-    await SessionStorage.setItem(SESSION_TOKEN_KEY, session.access_token);
-    await SessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(session.user));
-    await SessionStorage.deleteItem(EXPLICIT_SIGN_OUT_KEY);
+  // Serialize writes so an earlier verification cannot persist over a later
+  // sign-out/account switch. A generation guards both queued writes and UI.
+  function writeSession(generation: number, write: () => Promise<void>) {
+    const operation = sessionWrites.current.then(async () => {
+      if (generation !== sessionGeneration.current) return;
+      await write();
+    });
+    sessionWrites.current = operation.catch(() => {});
+    return operation;
+  }
+
+  async function persistSession(session: SessionResponse, generation: number) {
+    await writeSession(generation, async () => {
+      await SessionStorage.setItem(SESSION_TOKEN_KEY, session.access_token);
+      await SessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(session.user));
+      await SessionStorage.deleteItem(EXPLICIT_SIGN_OUT_KEY);
+    });
+    if (generation === sessionGeneration.current) pendingSignOut.current = false;
+  }
+
+  async function restoreSession() {
+    const generation = ++sessionGeneration.current;
+    const active = () => generation === sessionGeneration.current;
+    setSessionRecovery("checking");
+    setIsLoading(true);
+    try {
+      await sessionWrites.current;
+      const signedOut = await SessionStorage.getItem(EXPLICIT_SIGN_OUT_KEY);
+      if (!active()) return;
+      if (signedOut === "1") {
+        activeSession.current = { token: null, owner: undefined };
+        setSessionToken(null);
+        setUser(null);
+        setSessionRecovery(null);
+        return;
+      }
+      if (isExpoGo && DEV_AUTH_ENABLED) {
+        let session: SessionResponse = {
+          access_token: DEMO_SESSION_TOKEN, token_type: "bearer", user: EXPO_GO_FALLBACK_USER,
+        };
+        try { session = await requestDemoSession(); } catch { /* Local Expo Go demo only. */ }
+        if (!active()) return;
+        await persistSession(session, generation);
+        if (!active()) return;
+        activeSession.current = { token: session.access_token, owner: session.user.user_id };
+        setSessionToken(session.access_token);
+        setUser(session.user);
+        setSessionRecovery(null);
+        return;
+      }
+      const storedToken = await SessionStorage.getItem(SESSION_TOKEN_KEY);
+      if (!active()) return;
+      if (!storedToken || (!DEV_AUTH_ENABLED && storedToken === DEMO_SESSION_TOKEN)) {
+        if (storedToken === DEMO_SESSION_TOKEN) {
+          await writeSession(generation, async () => {
+            await Promise.all([SessionStorage.deleteItem(SESSION_TOKEN_KEY), SessionStorage.deleteItem(SESSION_USER_KEY)]);
+          });
+        }
+        if (!active()) return;
+        activeSession.current = { token: null, owner: undefined };
+        setSessionToken(null);
+        setUser(null);
+        setSessionRecovery(null);
+        return;
+      }
+      // Cached identity/age is never authorization: protected providers stay
+      // behind the recovery boundary until the server verifies this session.
+      const verifiedUser = await apiRequest<SessionUser>("/auth/me", { token: storedToken });
+      if (!active()) return;
+      // A profile-cache write failure is not an authentication failure.
+      await writeSession(generation, () => SessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(verifiedUser))).catch(() => {});
+      if (!active()) return;
+      activeSession.current = { token: storedToken, owner: verifiedUser.user_id };
+      setSessionToken(storedToken);
+      setUser(verifiedUser);
+      setSessionRecovery(null);
+    } catch (error) {
+      if (!active()) return;
+      if (error instanceof ApiError && error.status === 401) {
+        let cleared = true;
+        await writeSession(generation, async () => {
+          await Promise.all([SessionStorage.deleteItem(SESSION_TOKEN_KEY), SessionStorage.deleteItem(SESSION_USER_KEY)]);
+        }).catch(() => { cleared = false; });
+        if (!active()) return;
+        activeSession.current = { token: null, owner: undefined };
+        setSessionToken(null);
+        setUser(null);
+        setSessionRecovery(cleared ? null : "retry");
+      } else {
+        // Offline, timeout, rate limits, provider/server failures and temporary
+        // Keychain failures must not destroy a still-valid saved session.
+        activeSession.current = { token: null, owner: undefined };
+        setSessionToken(null);
+        setUser(null);
+        setSessionRecovery("retry");
+      }
+    } finally {
+      if (active()) setIsLoading(false);
+    }
   }
 
   useEffect(() => {
-    async function loadSession() {
-      try {
-        const signedOut = await SessionStorage.getItem(EXPLICIT_SIGN_OUT_KEY);
-        if (isExpoGo && DEV_AUTH_ENABLED) {
-          if (signedOut === "1") {
-            setSessionToken(null);
-            setUser(null);
-            return;
-          }
-          setSessionToken(DEMO_SESSION_TOKEN);
-          setUser(EXPO_GO_FALLBACK_USER);
-          await persistSession({
-            access_token: DEMO_SESSION_TOKEN,
-            token_type: "bearer",
-            user: EXPO_GO_FALLBACK_USER,
-          });
-          try {
-            const session = await requestDemoSession();
-            setSessionToken(session.access_token);
-            setUser(session.user);
-            await persistSession(session);
-          } catch {
-            // Keep the built-in demo token and fallback identity so Expo Go can still enter the app.
-          }
-          return;
-        }
-        const [storedTokenRaw, storedUserJson] = await Promise.all([
-          SessionStorage.getItem(SESSION_TOKEN_KEY),
-          SessionStorage.getItem(SESSION_USER_KEY),
-        ]);
-        let storedToken = storedTokenRaw;
-        if (!DEV_AUTH_ENABLED && storedToken === DEMO_SESSION_TOKEN) {
-          await Promise.all([SessionStorage.deleteItem(SESSION_TOKEN_KEY), SessionStorage.deleteItem(SESSION_USER_KEY)]);
-          return;
-        }
-        let storedUser: SessionUser | null = null;
-        if (storedUserJson) {
-          try {
-            storedUser = JSON.parse(storedUserJson) as SessionUser;
-          } catch {
-            storedUser = null;
-          }
-        }
-        if (DEV_AUTH_ENABLED && storedUser?.email && DEMO_EMAILS.has(storedUser.email)) {
-          try {
-            const session = await requestDemoSession();
-            await persistSession(session);
-            storedToken = session.access_token;
-            storedUser = session.user;
-          } catch {
-            // Keep existing session if migration fails.
-          }
-        }
-        if (storedToken) {
-          try {
-            const verifiedUser = await apiRequest<SessionUser>("/auth/me", { token: storedToken });
-            storedUser = verifiedUser;
-            await SessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(storedUser));
-          } catch {
-            if (DEV_AUTH_ENABLED && storedUser?.email && DEMO_EMAILS.has(storedUser.email)) {
-              try {
-                const session = await requestDemoSession();
-                await persistSession(session);
-                storedToken = session.access_token;
-                storedUser = session.user;
-              } catch {
-                storedToken = null;
-                storedUser = null;
-                await Promise.all([
-                  SessionStorage.deleteItem(SESSION_TOKEN_KEY),
-                  SessionStorage.deleteItem(SESSION_USER_KEY),
-                ]);
-              }
-            } else {
-              storedToken = null;
-              storedUser = null;
-              await Promise.all([
-                SessionStorage.deleteItem(SESSION_TOKEN_KEY),
-                SessionStorage.deleteItem(SESSION_USER_KEY),
-              ]);
-            }
-          }
-        }
-        setSessionToken(storedToken);
-        setUser(storedUser);
-      } catch {
-        await Promise.allSettled([
-          SessionStorage.deleteItem(SESSION_TOKEN_KEY),
-          SessionStorage.deleteItem(SESSION_USER_KEY),
-        ]);
-        setSessionToken(null);
-        setUser(null);
-      } finally {
-        setIsLoading(false);
-      }
-    }
-
-    void loadSession();
+    void restoreSession();
+    return () => { sessionGeneration.current++; };
   }, [isExpoGo]);
 
   const signInWithGoogle = async () => {
@@ -223,6 +227,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     if (!googleAvailable) throw new Error("Google sign-in is not available in this build.");
     if (!googleRequest) throw new Error("Sign-in is still loading. Please try again.");
     authBusy.current = true;
+    const generation = ++sessionGeneration.current;
     setIsLoading(true);
     try {
       const result = await promptAsync();
@@ -241,12 +246,18 @@ export function AuthProvider({ children }: PropsWithChildren) {
       const session = await apiRequest<SessionResponse>("/auth/google", {
         method: "POST", body: JSON.stringify({ id_token: idToken }),
       });
-      await persistSession(session);
+      if (generation !== sessionGeneration.current) return;
+      await persistSession(session, generation);
+      if (generation !== sessionGeneration.current) return;
+      activeSession.current = { token: session.access_token, owner: session.user.user_id };
       setSessionToken(session.access_token);
       setUser(session.user);
+      setSessionRecovery(null);
     } finally {
-      authBusy.current = false;
-      setIsLoading(false);
+      if (generation === sessionGeneration.current) {
+        authBusy.current = false;
+        setIsLoading(false);
+      }
     }
   };
 
@@ -257,23 +268,29 @@ export function AuthProvider({ children }: PropsWithChildren) {
       throw new Error("Enter an email to continue.");
     }
     const trimmedName = displayName?.trim() || trimmedEmail.split("@")[0];
+    const generation = ++sessionGeneration.current;
     setIsLoading(true);
     try {
       const session = await apiRequest<SessionResponse>("/auth/dev", {
         method: "POST",
         body: JSON.stringify({ email: trimmedEmail, display_name: trimmedName }),
       });
-      await persistSession(session);
+      if (generation !== sessionGeneration.current) return;
+      await persistSession(session, generation);
+      if (generation !== sessionGeneration.current) return;
+      activeSession.current = { token: session.access_token, owner: session.user.user_id };
       setSessionToken(session.access_token);
       setUser(session.user);
+      setSessionRecovery(null);
     } finally {
-      setIsLoading(false);
+      if (generation === sessionGeneration.current) setIsLoading(false);
     }
   };
 
   const signInWithApple = async () => {
     if (authBusy.current) return;
     authBusy.current = true;
+    const generation = ++sessionGeneration.current;
     setIsLoading(true);
     try {
       const credential = await AppleAuthentication.signInAsync({
@@ -292,61 +309,83 @@ export function AuthProvider({ children }: PropsWithChildren) {
         method: "POST",
         body: JSON.stringify({ identity_token: credential.identityToken, display_name: displayName }),
       });
-      await persistSession(session);
+      if (generation !== sessionGeneration.current) return;
+      await persistSession(session, generation);
+      if (generation !== sessionGeneration.current) return;
+      activeSession.current = { token: session.access_token, owner: session.user.user_id };
       setSessionToken(session.access_token);
       setUser(session.user);
+      setSessionRecovery(null);
     } catch (error) {
       if ((error as { code?: string }).code !== "ERR_REQUEST_CANCELED") throw error;
     } finally {
-      authBusy.current = false;
-      setIsLoading(false);
+      if (generation === sessionGeneration.current) {
+        authBusy.current = false;
+        setIsLoading(false);
+      }
     }
   };
 
   const signInDemo = async () => {
+    const generation = ++sessionGeneration.current;
     setIsLoading(true);
     try {
       const session = await requestDemoSession();
+      if (generation !== sessionGeneration.current) return;
+      await persistSession(session, generation);
+      if (generation !== sessionGeneration.current) return;
+      activeSession.current = { token: session.access_token, owner: session.user.user_id };
       setSessionToken(session.access_token);
       setUser(session.user);
-      await persistSession(session);
+      setSessionRecovery(null);
     } finally {
-      setIsLoading(false);
+      if (generation === sessionGeneration.current) setIsLoading(false);
     }
   };
 
   const signOut = async () => {
+    const token = sessionToken;
+    if (activeSession.current.token !== token || activeSession.current.owner !== user?.user_id) return;
+    const generation = ++sessionGeneration.current;
+    pendingSignOut.current = true;
     activeSession.current = { token: null, owner: undefined };
-    if (sessionToken && !isExpoGo) {
-      await deactivatePushToken(sessionToken).catch(() => {});
-    }
-    // Clear every persisted key that carries user-scoped state. If you
-    // add a new per-user cache, add its key here too — anything left
-    // behind is visible to the NEXT account that signs in on the same
-    // browser/device.
-    await Promise.all([
-      SessionStorage.deleteItem(SESSION_TOKEN_KEY),
-      SessionStorage.deleteItem(SESSION_USER_KEY),
-      SessionStorage.deleteItem(ONBOARDING_COMPLETED_KEY),
-      clearRecentSearches(),
-      SessionStorage.setItem(EXPLICIT_SIGN_OUT_KEY, "1"),
-    ]);
-    // STATE-02: drop viewer-scoped title state so the next account that
-    // signs in on this device starts with a cold cache.
-    clearTitleStateCache();
-    publishTasteChange(null);
-    // W09: drop the shared Swipe/Preview filter so a prior account's
-    // "Horror" doesn't carry over to a new sign-in on the same device.
-    const { clearDiscoveryFilter } = await import("@/lib/discovery-filter");
-    clearDiscoveryFilter();
+    authBusy.current = false;
     setSessionToken(null);
     setUser(null);
+    setSessionRecovery("checking");
+    let cleared = false;
+    try {
+      await writeSession(generation, async () => {
+        await SessionStorage.setItem(EXPLICIT_SIGN_OUT_KEY, "1");
+        await Promise.all([
+          SessionStorage.deleteItem(SESSION_TOKEN_KEY),
+          SessionStorage.deleteItem(SESSION_USER_KEY),
+          SessionStorage.deleteItem(ONBOARDING_COMPLETED_KEY),
+          clearRecentSearches(),
+        ]);
+      });
+      if (generation !== sessionGeneration.current) return;
+      cleared = true;
+      pendingSignOut.current = false;
+      clearTitleStateCache();
+      publishTasteChange(null);
+      const { clearDiscoveryFilter } = await import("@/lib/discovery-filter");
+      if (generation === sessionGeneration.current) clearDiscoveryFilter();
+      if (token && !isExpoGo) void deactivatePushToken(token).catch(() => {});
+    } finally {
+      if (generation === sessionGeneration.current) {
+        setSessionRecovery(cleared ? null : "retry");
+        setIsLoading(false);
+      }
+    }
   };
 
   const confirmAge = async (over18: boolean) => {
     const token = sessionToken;
     const owner = user?.user_id;
+    const generation = sessionGeneration.current;
     if (!token || !owner) throw new Error("Please sign in again.");
+    if (activeSession.current.token !== token || activeSession.current.owner !== owner) throw new Error("Your account changed. Please try again.");
     let nextUser: SessionUser;
     try {
       nextUser = await apiRequest<SessionUser>("/auth/eligibility", {
@@ -362,35 +401,27 @@ export function AuthProvider({ children }: PropsWithChildren) {
     if (activeSession.current.token !== token || activeSession.current.owner !== owner || nextUser.user_id !== owner) {
       throw new Error("Your account changed. Please try again.");
     }
-    await SessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(nextUser));
-    if (activeSession.current.token === token && activeSession.current.owner === owner) setUser(nextUser);
+    await writeSession(generation, () => SessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(nextUser)));
+    if (generation === sessionGeneration.current && activeSession.current.token === token && activeSession.current.owner === owner) setUser(nextUser);
   };
 
   const refreshSessionUser = async () => {
-    if (!sessionToken) {
-      return;
-    }
-    try {
-      const nextUser = await apiRequest<SessionUser>("/auth/me", { token: sessionToken });
-      await SessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(nextUser));
-      setUser(nextUser);
-    } catch {
-      await Promise.all([
-        SessionStorage.deleteItem(SESSION_TOKEN_KEY),
-        SessionStorage.deleteItem(SESSION_USER_KEY),
-      ]);
-      setSessionToken(null);
-      setUser(null);
-    }
+    if (sessionToken && activeSession.current.token === sessionToken && activeSession.current.owner === user?.user_id) await restoreSession();
   };
 
-  const updateSessionUser = async (next: Partial<SessionUser>) => {
+  const updateSessionUser = async (next: Partial<Pick<SessionUser, "display_name" | "avatar_url">>) => {
+    const token = sessionToken, owner = user?.user_id;
+    if (!token || !owner || activeSession.current.token !== token || activeSession.current.owner !== owner) return;
+    const generation = sessionGeneration.current;
     setUser((current) => {
-      if (!current) {
+      if (!current || current.user_id !== owner || generation !== sessionGeneration.current || activeSession.current.token !== token) {
         return current;
       }
-      const merged = { ...current, ...next };
-      void SessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(merged));
+      const merged = { ...current,
+        ...(next.display_name !== undefined ? { display_name: next.display_name } : {}),
+        ...(next.avatar_url !== undefined ? { avatar_url: next.avatar_url } : {}),
+      };
+      void writeSession(generation, () => SessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(merged))).catch(() => {});
       return merged;
     });
   };
@@ -399,6 +430,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
     <AuthContext.Provider
       value={{
         isLoading,
+        sessionRecovery,
+        retrySession: async () => { if (pendingSignOut.current) await signOut(); else await restoreSession(); },
         sessionToken,
         user,
         isExpoGo,

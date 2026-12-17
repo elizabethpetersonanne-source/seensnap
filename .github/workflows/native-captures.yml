@@ -5,22 +5,17 @@ on:
   # A PR path filter evaluates the accumulated PR diff, so unrelated later
   # commits would restart this expensive native job. Push paths evaluate only
   # this push; manual dispatch is available after the workflow reaches main.
+  # Product UI changes require an explicit fresh capture request; routine
+  # app/auth releases must not cancel an in-flight screenshot session.
   push:
     branches:
       - codex/app-store-launch-readiness
       - main
     paths:
+      - ".github/workflows/native-captures.yml"
       - "apps/mobile/capture/**"
       - "apps/mobile/scripts/capture-native.py"
       - "apps/mobile/scripts/tests/test_capture_native.py"
-      - "apps/mobile/app/**"
-      - "apps/mobile/src/**"
-      - "apps/mobile/assets/**"
-      - "apps/mobile/ios/**"
-      - "apps/mobile/app.json"
-      - "apps/mobile/app.config.js"
-      - "apps/mobile/package.json"
-      - "apps/mobile/package-lock.json"
       - "apps/api/scripts/seed_native_capture.py"
       - "apps/api/scripts/native_capture/**"
       - "apps/api/tests/test_native_capture_fixture.py"
@@ -144,34 +139,37 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/seensnap-derived" \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES build \
             2>&1 | tee "$RUNNER_TEMP/capture-logs/xcodebuild.log"
-      - name: Verify local simulator signing and preserve the built app
+      - name: Preserve built simulator app before runtime checks
         run: |
-          SEENSNAP_SIM_APP="$RUNNER_TEMP/seensnap-derived/Build/Products/Debug-iphonesimulator/SeenSnap.app"
-          codesign --verify "$SEENSNAP_SIM_APP"
-          codesign --display --entitlements - --xml "$SEENSNAP_SIM_APP" \
-            > "$RUNNER_TEMP/capture-logs/simulator-entitlements.plist"
+          tar -czf "$RUNNER_TEMP/seensnap-simulator-app.tar.gz" \
+            -C "$RUNNER_TEMP/seensnap-derived/Build/Products/Debug-iphonesimulator" SeenSnap.app
           python - <<'PY'
+          import hashlib
           import json
           import os
           from pathlib import Path
-          import plistlib
+          import shutil
           import subprocess
           temporary = Path(os.environ['RUNNER_TEMP'])
-          entitlements = plistlib.loads((temporary / 'capture-logs/simulator-entitlements.plist').read_bytes())
-          identifier = entitlements.get('application-identifier', '')
-          groups = entitlements.get('keychain-access-groups', [])
-          if not identifier.endswith('.com.seensnap.app') and not any(group.endswith('.com.seensnap.app') for group in groups):
-              raise SystemExit('Simulator app is missing the signing context required for real Keychain access.')
+          simulated = temporary / 'seensnap-derived/Build/Intermediates.noindex/SeenSnap.build/Debug-iphonesimulator/SeenSnap.build/SeenSnap.app-Simulated.xcent'
+          if simulated.is_file():
+              shutil.copyfile(simulated, temporary / 'capture-logs/simulator-entitlements.plist')
+              shutil.copyfile(simulated, temporary / 'simulator-entitlements.plist')
+          native_paths = ['apps/mobile/ios', 'apps/mobile/package.json', 'apps/mobile/package-lock.json',
+                          'apps/mobile/app.config.js', 'apps/mobile/app.json', 'apps/mobile/scripts/prepare-native-ios.py']
+          native_tree = subprocess.check_output(['git', 'ls-tree', '-r', 'HEAD', '--', *native_paths])
           (temporary / 'simulator-build-source.json').write_text(json.dumps({
               'schema_version': 1,
               'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
               'configuration': 'Debug', 'platform': 'iphonesimulator',
               'signing': 'local-ad-hoc-no-Apple-certificate',
               'api': 'http://127.0.0.1:8000/api/v1',
+              'runtime_verified': False,
+              'native_input_paths': native_paths,
+              'native_input_digest': hashlib.sha256(native_tree).hexdigest(),
+              'archive_sha256': hashlib.sha256((temporary / 'seensnap-simulator-app.tar.gz').read_bytes()).hexdigest(),
           }, indent=2) + '\n')
           PY
-          tar -czf "$RUNNER_TEMP/seensnap-simulator-app.tar.gz" \
-            -C "$RUNNER_TEMP/seensnap-derived/Build/Products/Debug-iphonesimulator" SeenSnap.app
       - name: Keep the simulator build for capture-only retries
         uses: actions/upload-artifact@v4
         with:
@@ -179,8 +177,24 @@ jobs:
           path: |
             ${{ runner.temp }}/seensnap-simulator-app.tar.gz
             ${{ runner.temp }}/simulator-build-source.json
+            ${{ runner.temp }}/simulator-entitlements.plist
           if-no-files-found: error
           retention-days: 3
+      - name: Verify real Simulator signing context
+        run: |
+          codesign --verify "$RUNNER_TEMP/seensnap-derived/Build/Products/Debug-iphonesimulator/SeenSnap.app"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import plistlib
+          import runpy
+          helpers = runpy.run_path('apps/mobile/scripts/capture-native.py')
+          # Simulator identities are linked into __TEXT,__entitlements from
+          # Xcode's Simulated.xcent. Its ordinary codesign plist is empty.
+          path = Path(os.environ['RUNNER_TEMP']) / 'simulator-entitlements.plist'
+          helpers['validate_simulator_entitlements'](plistlib.loads(path.read_bytes()))
+          print('Verified Xcode Simulator application identity and ad-hoc signature.')
+          PY
       - name: Prewarm Metro before timing native UI startup
         run: |
           curl --fail --max-time 300 --output /dev/null \

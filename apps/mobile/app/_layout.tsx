@@ -26,6 +26,7 @@ import { DetailNavigation } from "@/components/detail-navigation";
 import { DidYouWatchPrompt } from "@/components/did-you-watch-prompt";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { AgeEligibilityBoundary } from "@/components/age-eligibility-gate";
+import { SessionRecoveryBoundary } from "@/components/session-recovery-boundary";
 import { apiRequest } from "@/lib/api";
 import { BackdropPoolProvider } from "@/lib/backdrop-pool";
 import { onboardingCompletedKey, subscribeOnboardingCompletion } from "@/lib/onboarding";
@@ -218,6 +219,7 @@ export default function RootLayout() {
 
   return (
     <AuthProvider>
+      <SessionRecoveryBoundary>
       <AgeEligibilityBoundary>
       <BackdropPoolProvider>
         <UnreadNotificationsProvider>
@@ -227,6 +229,7 @@ export default function RootLayout() {
         </UnreadNotificationsProvider>
       </BackdropPoolProvider>
       </AgeEligibilityBoundary>
+      </SessionRecoveryBoundary>
     </AuthProvider>
   );
 }
