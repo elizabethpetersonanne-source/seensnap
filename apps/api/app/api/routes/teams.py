@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import UploadFile, File, APIRouter, BackgroundTasks, HTTPException, Response, status
+from fastapi import UploadFile, File, Form, APIRouter, BackgroundTasks, HTTPException, Response, status
 from sqlalchemy import select
 
 from app.api.dependencies import CurrentUser, DbSession
@@ -246,6 +246,8 @@ def add_team_activity_comment(
     target_activity = get_team_activity_by_id(db, team_id, activity_id)
     if target_activity is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Activity not found")
+    from app.services.content_moderation import check_text
+    check_text(payload.comment)
     comment = payload.comment.strip()
     if not comment:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Comment cannot be empty")
@@ -526,14 +528,20 @@ def _to_team_ranking_response(row: TeamRanking, title: ContentTitle | None) -> T
 
 
 @router.post("/{team_id}/image", response_model=TeamResponse)
-def upload_team_image(team_id: UUID, current_user: CurrentUser, db: DbSession, file: UploadFile = File(...)):
+def upload_team_image(team_id: UUID, current_user: CurrentUser, db: DbSession, file: UploadFile = File(...), safety_review_consent: bool = Form(False)):
     from app.services.teams import require_team_admin_or_owner
-    from app.services.media_assets import store_image, remove_owned_asset
+    from app.services.media_assets import store_image, remove_owned_asset, prepare_public_image
+    from app.db.read_phases import finish_read_phase
+    user_id = current_user.id
+    require_team_admin_or_owner(db, team_id, user_id)
+    finish_read_phase(db)
+    checked_data = prepare_public_image(file.file, consent=safety_review_consent is True)
+    # Re-authorize in case membership changed while safety review was running.
     team, _ = require_team_admin_or_owner(db, team_id, current_user.id)
     db.scalar(select(TeamModel.id).where(TeamModel.id == team_id).with_for_update())
     db.refresh(team)
     old_url = team.cover_image
-    team.cover_image = store_image(db, current_user.id, file.file, 'team', team_id=team_id)
+    team.cover_image = store_image(db, current_user.id, file.file, 'team', team_id=team_id, checked_data=checked_data)
     remove_owned_asset(db, old_url, team_id=team_id)
     db.commit()
     return _load_team_response(db, team, viewer_user_id=current_user.id)

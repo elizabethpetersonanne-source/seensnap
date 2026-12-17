@@ -6,12 +6,13 @@ const { act } = React;
 const preferences = { profile_visibility: 'public', show_activity: true, show_teams: false, show_public_lists: true };
 async function mount({ failLoad = false } = {}) {
   let screen, patch = async () => { throw new Error('offline'); };
-  const exports = {};
+  const exports = {}, navigation = [];
   const native = Object.fromEntries(['ActivityIndicator','Pressable','ScrollView','Switch','Text','View'].map(x => [x, x]));
   native.StyleSheet = { create: x => x };
   const mocks = {
     react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'react-native': native,
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    'expo-router': { router: { push: route => navigation.push(route) } },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     '@/components/headers/app-header': { AppHeader: 'AppHeader' },
     '@/constants/theme': { colors: {}, fonts: {}, radii: {}, spacing: {} },
@@ -26,7 +27,7 @@ async function mount({ failLoad = false } = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, { exports, require: name => { assert.ok(name in mocks, name); return mocks[name]; } });
   await act(async () => { screen = renderer.create(React.createElement(exports.default)); });
-  return { screen, patchWith: fn => { patch = fn; }, async close() { await act(async () => screen.unmount()); } };
+  return { screen, navigation, patchWith: fn => { patch = fn; }, async close() { await act(async () => screen.unmount()); } };
 }
 test('failed privacy save keeps the last confirmed setting and displays the failure', async () => {
   const h = await mount();
@@ -45,5 +46,15 @@ test('failed initial load disables settings until a successful retry', async () 
   try {
     assert.ok(h.screen.root.findAllByType('Switch').every(node => node.props.disabled));
     assert.ok(JSON.stringify(h.screen.toJSON()).includes("Couldn't load privacy settings"));
+  } finally { await h.close(); }
+});
+
+test('privacy settings exposes the separate Concierge permission control', async () => {
+  const h = await mount();
+  try {
+    const row = h.screen.root.findAllByType('Pressable').find(p => p.findAllByType('Text').some(t => t.props.children === 'Concierge privacy'));
+    assert.ok(row);
+    await act(async () => row.props.onPress());
+    assert.deepEqual(h.navigation, ['/settings/concierge-privacy']);
   } finally { await h.close(); }
 });

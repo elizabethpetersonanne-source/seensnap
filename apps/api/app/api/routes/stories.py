@@ -143,6 +143,8 @@ def create_story(
     current_user: CurrentUser,
     db: DbSession,
 ) -> StoryTitleCard:
+    from app.services.content_moderation import check_text
+    check_text(payload.caption)
     title = db.scalar(select(ContentTitle).where(ContentTitle.id == payload.title_id))
     if title is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Title not found")
@@ -200,6 +202,8 @@ def edit_story(
     current_user: CurrentUser,
     db: DbSession,
 ) -> StoryTitleCard:
+    from app.services.content_moderation import check_text
+    check_text(payload.caption)
     story = db.scalar(
         select(SocialStory)
         .where(SocialStory.id == story_id, SocialStory.user_id == current_user.id)

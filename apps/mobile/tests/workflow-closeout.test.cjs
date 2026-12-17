@@ -111,7 +111,7 @@ test('profile refresh cannot retain old activity, rankings, or a late title resp
     '@/lib/api':{resolveMediaUrl:x=>x,apiRequest:(url,options)=>{const d=deferred();calls.push({url,options,...d});return d.promise;}},
     '@/lib/universal-title':{fetchUniversalTitle:(_token,id,_seed,options)=>{const d=deferred();details.push({id,options,...d});return d.promise;}},
   };
-  for(const [file,name] of [['headers/app-header','AppHeader'],['protected-image','ProtectedImage'],['avatar','Avatar'],['compatibility-sheet','CompatibilitySheet'],['full-bleed-poster-section','FullBleedPosterSection'],['universal-title-modal','UniversalTitleModal']]) mocks[`@/components/${file}`]={[name]:name};
+  for(const [file,name] of [['headers/app-header','AppHeader'],['protected-image','ProtectedImage'],['avatar','Avatar'],['profile-safety-menu','ProfileSafetyMenu'],['compatibility-sheet','CompatibilitySheet'],['full-bleed-poster-section','FullBleedPosterSection'],['universal-title-modal','UniversalTitleModal']]) mocks[`@/components/${file}`]={[name]:name};
   mocks['@/lib/use-retained-scroll']=load('src/lib/use-retained-scroll.ts',mocks);
   const Component=load('app/profile/[userId].tsx',mocks).default;
   await act(async()=>{screen=renderer.create(React.createElement(Component));});

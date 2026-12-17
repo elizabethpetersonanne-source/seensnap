@@ -157,6 +157,8 @@ def create_watchlist(
     description: str | None,
     visibility: str = "private",
 ) -> Watchlist:
+    from app.services.content_moderation import check_text
+    check_text(name, description)
     clean_name = name.strip()
     if len(clean_name) < 2:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="List name must be at least 2 characters")
@@ -193,6 +195,8 @@ def update_watchlist(
     description: str | None,
     visibility: str | None = None,
 ) -> Watchlist:
+    from app.services.content_moderation import check_text
+    check_text(name, description)
     if name is not None:
         clean_name = name.strip()
         if len(clean_name) < 2:

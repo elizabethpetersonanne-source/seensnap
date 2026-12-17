@@ -41,12 +41,23 @@ def sanitized_image(file, *, size=768):
     return data
 
 
-def store_image(db, owner_id, file, purpose, team_id=None):
+def prepare_public_image(file, *, consent=False):
+    """Call before acquiring any user/team row locks or starting writes."""
+    from app.services.content_moderation import check_image
+    data = sanitized_image(file)
+    check_image(data, consent=consent)
+    return data
+
+
+def store_image(db, owner_id, file, purpose, team_id=None, *, checked_data=None):
+    if purpose in {"avatar", "team"} and checked_data is None:
+        # Public paths must not accidentally bypass moderation when reused.
+        raise HTTPException(422, detail="Complete the photo safety check before uploading.")
     asset = MediaAsset(
         owner_user_id=owner_id,
         team_id=team_id,
         purpose=purpose,
-        data=sanitized_image(file, size=1400 if purpose == "bug" else 768),
+        data=checked_data if checked_data is not None else sanitized_image(file, size=1400 if purpose == "bug" else 768),
     )
     db.add(asset)
     db.flush()

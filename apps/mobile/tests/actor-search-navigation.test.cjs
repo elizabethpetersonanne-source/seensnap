@@ -9,7 +9,7 @@ const renderer = require('react-test-renderer');
 global.IS_REACT_ACT_ENVIRONMENT = true;
 const { act } = React;
 
-async function renderSearch(file, extraResults = {}) {
+async function renderSearch(file, extraResults = {}, { search = true } = {}) {
   const navigation = [], titleRequests = [], timers = new Map();
   const apiCalls = [], refreshGate = {};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,
@@ -59,6 +59,7 @@ async function renderSearch(file, extraResults = {}) {
     exports, AbortController, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
     clearTimeout: id => timers.delete(id),
     require: name => {
+      if (name === '@/components/concierge-consent') return { useConciergeConsent: () => ({ dialog: null, requestPermission: async () => { throw new Error('Search navigation must not request AI access'); } }) };
       if (name.startsWith('@/components/')) return new Proxy({}, { get: (_, exportName) => exportName });
       assert.ok(name in mocks, `Missing mock: ${name}`); return mocks[name];
     },
@@ -66,11 +67,13 @@ async function renderSearch(file, extraResults = {}) {
   let screen;
   await act(async () => { screen = renderer.create(React.createElement(exports.default)); });
   const input = () => screen.root.findByType('TextInput');
-  await act(async () => { input().props.onFocus?.(); input().props.onChangeText('Tom Hanks'); });
-  await act(async () => {
-    const pending = [...timers.values()]; timers.clear();
-    for (const callback of pending) await callback();
-  });
+  if (search) {
+    await act(async () => { input().props.onFocus?.(); input().props.onChangeText('Tom Hanks'); });
+    await act(async () => {
+      const pending = [...timers.values()]; timers.clear();
+      for (const callback of pending) await callback();
+    });
+  }
   const pressResult = async title => {
     const row = screen.root.findAllByType('Pressable').find(node =>
       node.findAllByType('Text').some(text => text.props.children === title));
@@ -88,6 +91,17 @@ test('Discover requests each visible public rail only once on initial focus', as
     assert.equal(view.apiCalls.filter(p => p.startsWith('/discover/trending')).length, 1);
     assert.equal(view.apiCalls.filter(p => p.startsWith('/discover/now-in-theaters')).length, 1);
   } finally { await view.close(); }
+});
+
+test('Discover opens core SceneDNA directly without labeling it Premium',async()=>{
+  const view=await renderSearch('app/(tabs)/index.tsx',{}, {search:false});
+  try{
+    const cta=view.screen.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='View your SceneDNA');
+    assert.ok(cta);
+    assert.ok(!cta.findAllByType('Text').some(n=>String(n.props.children).includes('PREMIUM')));
+    await act(async()=>cta.props.onPress());
+    assert.equal(view.navigation[0],'/scene-dna');
+  }finally{await view.close();}
 });
 
 for (const peopleTab of [false, true]) {

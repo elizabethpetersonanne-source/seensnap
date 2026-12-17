@@ -72,6 +72,8 @@ def create_wall_post(
     rating: float | None,
     share_to_team_id: UUID | None,
 ) -> FeedEvent:
+    from app.services.content_moderation import check_text
+    check_text(caption)
     title = None
     if content_title_id is not None:
         title = db.scalar(select(ContentTitle).where(ContentTitle.id == content_title_id))
@@ -170,6 +172,8 @@ def add_comment(
     body: str,
     parent_comment_id: UUID | None = None,
 ) -> FeedComment:
+    from app.services.content_moderation import check_text
+    check_text(body)
     text = body.strip()
     if not text:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Comment cannot be empty")

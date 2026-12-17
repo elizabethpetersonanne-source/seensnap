@@ -375,6 +375,8 @@ def resolve_concierge_decision(
     """Resolve a natural-language intent to a typed decision + grounded
     titles. Returns an honest unavailable state if no provider is
     configured — brief §4 is explicit about this."""
+    from app.services.ai_consent import require_concierge_consent
+    require_concierge_consent(db, user_id)
     intent = (intent or "").strip()
     if not intent:
         return ConciergeDecision(
@@ -414,12 +416,12 @@ def resolve_concierge_decision(
     else:
         try:
             with stage("interpretation"):
-                raw = _call_configured_model(intent, context_summary=context_summary)
+                raw = _call_personal_model(db, user_id, intent, context_summary=context_summary)
             try:
                 constraints = _constraints_from_raw(raw, intent)
             except (ValidationError, ValueError):
                 with stage("schema_repair"):
-                    raw = _call_configured_model(intent, context_summary=context_summary,
+                    raw = _call_personal_model(db, user_id, intent, purpose="schema_repair", context_summary=context_summary,
                         prompt_override="Interpret this request. Return ONLY JSON matching this schema. "
                         + json.dumps(ConciergeIntent.model_json_schema())
                         + "\nRequest: " + json.dumps(intent) + "\nPersonal context: " + context_summary)
@@ -1124,21 +1126,34 @@ User intent: {intent}"""
 _HTTP_TIMEOUT = httpx.Timeout(connect=5.0, read=25.0, write=5.0, pool=5.0)
 
 
+def _call_personal_model(db, user_id, intent: str, *, purpose="interpretation", **kwargs) -> dict:
+    from app.services.ai_consent import require_concierge_consent
+    require_concierge_consent(db, user_id)
+    # Finish the consent read before network I/O. Preserve catalog changes.
+    db.commit()
+    from app.services.ai_usage import personal_usage
+    with personal_usage(user_id, purpose):
+        return _call_configured_model(intent, **kwargs)
+
+
 def _call_configured_model(intent: str, *, context_summary: str = "{}", prompt_override: str | None = None) -> dict:
     check_budget()
     provider = (settings.concierge_ai_provider or os.environ.get("CONCIERGE_AI_PROVIDER", "")).strip().lower()
     api_key = (settings.concierge_ai_api_key or os.environ.get("CONCIERGE_AI_API_KEY", "")).strip()
     kwargs = {"context_summary": context_summary, "prompt_override": prompt_override}
-    if provider == "vertex":
-        return _call_vertex(intent,
-            project=(settings.concierge_ai_project or settings.gcp_project_id or os.environ.get("GOOGLE_CLOUD_PROJECT", "")).strip(),
-            location=settings.concierge_ai_location or "us",
-            model=settings.concierge_ai_model or "gemini-3.5-flash-lite", **kwargs)
-    if provider == "anthropic" and api_key:
-        return _call_anthropic(intent, api_key, settings.concierge_ai_model or "claude-opus-4-7", **kwargs)
-    if provider == "openai" and api_key:
-        return _call_openai(intent, api_key, settings.concierge_ai_model or "gpt-4o-mini", **kwargs)
-    raise VertexConfigError("Concierge provider is not configured")
+    default_model = {"vertex": "gemini-3.5-flash-lite", "anthropic": "claude-opus-4-7", "openai": "gpt-4o-mini"}
+    model = settings.concierge_ai_model or default_model.get(provider, "unknown")
+    from app.services.ai_usage import observe_call
+    with observe_call(provider, model):
+        if provider == "vertex":
+            return _call_vertex(intent,
+                project=(settings.concierge_ai_project or settings.gcp_project_id or os.environ.get("GOOGLE_CLOUD_PROJECT", "")).strip(),
+                location=settings.concierge_ai_location or "us", model=model, **kwargs)
+        if provider == "anthropic" and api_key:
+            return _call_anthropic(intent, api_key, model, **kwargs)
+        if provider == "openai" and api_key:
+            return _call_openai(intent, api_key, model, **kwargs)
+        raise VertexConfigError("Concierge provider is not configured")
 
 
 class VertexConfigError(RuntimeError):
@@ -1239,6 +1254,8 @@ def _call_vertex(
         )
         r.raise_for_status()
         payload = r.json()
+    from app.services.ai_usage import capture_vertex_usage
+    capture_vertex_usage(payload)
     # Gemini candidate shape: candidates[0].content.parts[*].text
     text = ""
     for cand in payload.get("candidates", []) or []:

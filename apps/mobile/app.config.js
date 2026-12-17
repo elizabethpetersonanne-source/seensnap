@@ -9,6 +9,13 @@ module.exports = ({ config }) => {
   return {
     ...config,
     owner,
+    // Native networking, Keychain storage and authentication use Apple's OS
+    // cryptography. Re-review docs/EXPORT_ENCRYPTION_REVIEW.md when adding SDKs.
+    ios: {
+      ...config.ios,
+      config: { ...config.ios?.config, usesNonExemptEncryption: false },
+      infoPlist: { ...config.ios?.infoPlist, ITSAppUsesNonExemptEncryption: false },
+    },
     extra: { ...config.extra, ...(projectId ? { eas: { projectId } } : {}) },
   };
 };

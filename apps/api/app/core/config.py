@@ -21,9 +21,12 @@ class Settings(BaseSettings):
     google_oauth_client_id: str = ""
     google_oauth_ios_client_id: str = ""
     google_oauth_android_client_id: str = ""
-    # Preserve complimentary access during beta; never re-create revoked grants.
-    beta_premium_auto_grant: bool = True
-    billing_test_user_ids: str = ""  # comma-separated UUIDs; no beta/sandbox crossover
+    # Temporary compatibility for older beta builds; public launch requires True.
+    age_eligibility_enforced: bool = False
+    # Existing access is preserved by its grants. New signups default to Free;
+    # the approved lifetime cohort is a fixed, one-time migration.
+    beta_premium_auto_grant: bool = False
+    billing_test_user_ids: str = ""  # UUID allowlist; complimentary grants retained but ignored while testing
     billing_enabled: bool = False
     revenuecat_secret_api_key: str = ""
     revenuecat_webhook_token: str = ""
@@ -34,6 +37,11 @@ class Settings(BaseSettings):
     app_auth_secret: str = "replace-me"
     app_auth_audience: str = "seensnap-mobile"
     uploads_dir: str = "uploads"
+    # Explicit opt-in after enabling Cloud Vision for the runtime identity.
+    # Empty fails closed for new public profile/team photos; existing photos
+    # and unrelated product features remain available.
+    moderation_image_provider: str = ""
+    moderation_image_project: str = ""
     share_base_url: str = "https://seensnapalpha.netlify.app"
     # Comma-separated list of origins allowed to hit the API from a browser.
     # Empty by default (native app doesn't need CORS). Set on staging/prod to
@@ -95,6 +103,8 @@ class Settings(BaseSettings):
     def validate_production_safety(self) -> None:
         """Raise on startup if production environment has unsafe credentials."""
         self.billing_test_users()  # fail on malformed cohort IDs at startup
+        if self.billing_enabled and self.beta_premium_auto_grant:
+            raise RuntimeError("Disable BETA_PREMIUM_AUTO_GRANT before enabling public purchases.")
         if self.billing_enabled and not all([self.revenuecat_secret_api_key,
             self.revenuecat_webhook_token, self.revenuecat_app_id, self.premium_products()]):
             raise RuntimeError("Billing is enabled but its server verification configuration is incomplete.")

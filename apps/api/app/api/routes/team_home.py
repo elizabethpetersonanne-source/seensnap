@@ -421,6 +421,8 @@ def post_discussion(
     current_user: CurrentUser,
     db: DbSession,
 ):
+    from app.services.content_moderation import check_text
+    check_text(payload.text)
     require_team_member(db, team_id, current_user.id)
     db.scalar(select(Team.id).where(Team.id == team_id).with_for_update())
     if not db.scalar(

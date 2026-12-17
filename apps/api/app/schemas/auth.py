@@ -1,6 +1,7 @@
 from uuid import UUID
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 
 class DeleteAccountRequest(BaseModel):
@@ -21,11 +22,19 @@ class DevAuthRequest(BaseModel):
     display_name: str = "Local Dev"
 
 
+class AgeEligibilityRequest(BaseModel):
+    over_18: StrictBool
+    policy_version: str = Field(min_length=1, max_length=32)
+
+
 class SessionUserResponse(BaseModel):
     user_id: UUID
     email: str
     display_name: str
     avatar_url: str | None = None
+    account_status: str = "active"
+    age_eligibility: Literal["required", "eligible", "restricted"] = "required"
+    age_policy_version: str = "2026-12-16"
 
 
 class SessionResponse(BaseModel):

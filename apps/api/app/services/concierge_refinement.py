@@ -6,8 +6,8 @@ import re
 from app.services.concierge_contract import ConciergeIntent, explicit_runtime_bounds
 
 
-def refine_constraints(db, current, prompt, titles):
-    from app.services.concierge import _call_configured_model, _resolve_collection_scope, ConciergeConstraints
+def refine_constraints(db, current, prompt, titles, *, user_id):
+    from app.services.concierge import _call_personal_model, _resolve_collection_scope, ConciergeConstraints
     from app.models.content import ContentTitle
     from uuid import UUID
     effective = deepcopy(current)
@@ -38,7 +38,9 @@ def refine_constraints(db, current, prompt, titles):
         prompt = prompt[:ordinal.start()] + f"more like {anchor.title}" + prompt[ordinal.end():]
     values = asdict(effective)
     allowed = set(ConciergeIntent.model_fields) - {"suggested_titles", "rationale"}
-    raw = _call_configured_model("", prompt_override=(
+    # Internal collection/user/title UUIDs are unnecessary for language interpretation.
+    provider_values = {key: value for key, value in values.items() if key in allowed}
+    raw = _call_personal_model(db, user_id, "", purpose="refinement", prompt_override=(
         'Update the current search using ONLY the follow-up. Return JSON {"updates":{}}. '
         'Include only fields the user actually changes. Omitted fields stay unchanged; null clears a scalar. '
         'Never reset genre, decade, services, language, duration, format or similarity unless requested. '
@@ -48,7 +50,7 @@ def refine_constraints(db, current, prompt, titles):
         'Use original-language codes, not dubbing claims. No title IDs, collection IDs or region updates. '
         f'Allowed fields: {json.dumps(sorted(allowed))}\n'
         f'Field schema: {json.dumps(ConciergeIntent.model_json_schema())}\n'
-        f'Current constraints: {json.dumps(values)}\nFollow-up: {json.dumps(prompt)}'
+        f'Current constraints: {json.dumps(provider_values)}\nFollow-up: {json.dumps(prompt)}'
     ))
     updates = raw.get("updates")
     if not isinstance(updates, dict) or set(updates) - allowed:

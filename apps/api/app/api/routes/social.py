@@ -19,7 +19,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
 from app.api.dependencies import CurrentUser, DbSession
@@ -64,7 +64,25 @@ class ReportCreateRequest(BaseModel):
     reported_user_id: UUID | None = None
     feed_event_id: UUID | None = None
     comment_id: UUID | None = None
+    story_id: UUID | None = None
     notes: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_installed_app_targets(cls, value):
+        # Builds already in TestFlight used this shape. Translate it instead
+        # of silently dropping the only target and failing the report.
+        if isinstance(value, dict) and ("target_type" in value or "target_id" in value):
+            value = dict(value)
+            field = {"user": "reported_user_id", "post": "feed_event_id",
+                     "comment": "comment_id", "story": "story_id"}.get(value.get("target_type"))
+            target = value.get("target_id")
+            if field is None or not target:
+                raise ValueError("Choose a valid report target")
+            if value.get(field) and str(value[field]) != str(target):
+                raise ValueError("Conflicting report targets")
+            value[field] = target
+        return value
 
 
 class UserSearchResult(BaseModel):
@@ -215,6 +233,8 @@ def edit_post(
             raise HTTPException(status_code=400, detail="The post audience cannot be wider than the list's audience.")
     changed = False
     if payload.caption is not None:
+        from app.services.content_moderation import check_text
+        check_text(payload.caption)
         new_caption = payload.caption.strip()
         payload_dict = dict(event.payload) if isinstance(event.payload, dict) else {}
         payload_dict["caption"] = new_caption or None
@@ -357,11 +377,29 @@ def submit_report(
             reported_user_id=payload.reported_user_id,
             feed_event_id=payload.feed_event_id,
             comment_id=payload.comment_id,
+            story_id=payload.story_id,
             notes=payload.notes,
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     return {"id": str(report.id), "status": report.status}
+
+
+@router.put("/users/{user_id}/block")
+def block_user_idempotently(user_id: UUID, current_user: CurrentUser, db: DbSession):
+    from app.models.social import Block
+    from app.models.user import User
+    if user_id == current_user.id or db.get(User, user_id) is None:
+        raise HTTPException(400, detail="Choose another existing user to block")
+    # Serialize writes by this blocker. Retrying after a lost acknowledgement
+    # must keep them blocked rather than toggling the block off again.
+    db.scalar(select(User.id).where(User.id == current_user.id).with_for_update())
+    existing = db.scalar(select(Block.id).where(Block.blocker_user_id == current_user.id, Block.blocked_user_id == user_id))
+    if existing is None:
+        toggle_block(db, current_user.id, user_id)
+    else:
+        db.commit()
+    return {"blocked": True}
 
 
 # ─── People Discovery (spec §11) ────────────────────────────────────────

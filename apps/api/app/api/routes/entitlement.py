@@ -26,6 +26,7 @@ class EntitlementResponse(BaseModel):
     verified: bool
     concierge_monthly_cap: int | None  # None = premium / effectively unlimited
     is_beta: bool
+    is_lifetime: bool = False
 
 
 @router.get("", response_model=EntitlementResponse)
@@ -38,4 +39,5 @@ def get_my_entitlement(current_user: CurrentUser, db: DbSession) -> EntitlementR
         verified=ent.verified,
         concierge_monthly_cap=ent.concierge_monthly_cap,
         is_beta=ent.is_beta,
+        is_lifetime=ent.is_lifetime,
     )

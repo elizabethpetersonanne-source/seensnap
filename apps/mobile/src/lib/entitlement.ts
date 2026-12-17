@@ -11,6 +11,7 @@ export type EntitlementResponse = {
   verified: boolean;
   concierge_monthly_cap: number | null;
   is_beta: boolean;
+  is_lifetime?: boolean; // Optional while older backend releases drain.
 };
 
 export async function fetchEntitlement(token: string): Promise<EntitlementResponse> {

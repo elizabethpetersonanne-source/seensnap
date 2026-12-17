@@ -1,5 +1,7 @@
 # SeenSnap: first TestFlight release
 
+Historical build/signing record. **Current public-launch decisions and gates are in `APP_STORE_LAUNCH_DEC16.md`.** Earlier dated deployment/build facts below are not proof of the current live configuration.
+
 ## Registered Apple identity
 
 - Organization: SeenSnap LLC; Team ID `7Z8CYNB749`.
@@ -65,21 +67,21 @@ Reference: https://developers.google.com/identity/sign-in/ios/api-access
 
 ### Real transactions
 
-RevenueCat integration is implemented but **disabled until configured**. No account, subscription contract, prices or charge has been created for the user by this work.
+RevenueCat integration is implemented but **not verified live until configured and tested**. The December launch candidate adds founder lifetime grants, billing synchronization state and new-user Free defaults. Follow `APP_STORE_LAUNCH_DEC16.md` for current deployment and acceptance gates.
 
-1. Stefan (Apple Account Holder) completes the Paid Apps Agreement and any required banking/tax setup in App Store Connect.
-2. Agree monthly/annual prices, the public Free/Premium feature boundary, and when complimentary beta access ends. The only enforced Premium distinction today is the Concierge allowance; do not advertise all other features as paid-only. The current Free allowance of 3/month is an existing implementation default awaiting product approval.
-3. Create a subscription group and monthly/annual auto-renewable products with approved identifiers, prices, localizations and review information. Initial product IDs are intentionally not invented or hardcoded in this branch.
+1. Stefan reports the Paid Apps Agreement, banking, tax, DSA and Small Business Program complete. Recheck only outstanding Apple notices.
+2. Approved: Free includes three successful Concierge searches per month; Premium offers unlimited normal personal use and refinements. Core personalized recommendations/social remain Free. Approved prices: $4.99/month and $39.99/year upfront, identical benefits and no introductory trial.
+3. Existing products `com.seensnap.premium.monthly` and `com.seensnap.premium.annual` are configured in one group at the same level, US-only and personal-only. Do not create duplicates. Review screenshots, final build, attachment to the first app-version submission and actual purchase testing remain required.
 4. Create/configure the SeenSnap RevenueCat project and Apple app; import those products, attach them to a Premium entitlement and a current offering with monthly/annual packages. Set restore behavior to **Keep with original App User ID**. Do not enable transfers between unrelated SeenSnap accounts. Select a plan that supports webhooks; any account/financial commitment remains an owner decision.
 5. Configure Apple server API / in-app purchase credentials and Apple server notifications using RevenueCat's documented dashboard instructions. These are distinct from the Apple Sign in key.
 6. Set the public Apple SDK key (`appl_…`) in EAS as `EXPO_PUBLIC_REVENUECAT_APPLE_KEY`. Put the RevenueCat **secret server API key**, webhook token, RevenueCat app ID and approved product IDs only on the API. Enable new purchases (`BILLING_ENABLED=true`) only after all configuration is present. Turning new sales off does not stop configured restore, webhook or deletion processing.
 7. RevenueCat webhook: `https://seensnap-api-staging-7znwtd6zta-uc.a.run.app/api/v1/billing/revenuecat`, authorization `Bearer <server-configured token>`, scoped to the SeenSnap app. Include sandbox and production lifecycle events. Verify successful delivery, retries and transfer notifications.
-8. Use **separate SeenSnap accounts** for billing testing; put only their UUIDs in `BILLING_TEST_USER_IDS`. Regular beta users remain Premium without paying. Do not buy production and sandbox subscriptions under the same test identity. Removing a UUID from the test cohort immediately stops sandbox authorization and restores any still-valid beta grant.
+8. Use **separate SeenSnap accounts** for billing testing and App Review; put only their actual UUIDs in `BILLING_TEST_USER_IDS`. Test membership ignores founder lifetime and temporary beta grants without deleting them. Removing a UUID stops sandbox authorization and restores any still-valid complimentary grant. Migration 0045 gives the approved existing cohort lifetime access using the documented November 30 05:00 UTC cutoff. Later signups default Free; temporary beta grants have a separate guarded finalizer. Do not mix production and sandbox purchases under the same test identity.
 9. Exercise new purchase, explicit restore, pending approval, user cancellation, expiry, renewal, billing grace, refund/revocation, a store account belonging to a different SeenSnap user, provider outage and app restart. No production charges are necessary for TestFlight acceptance.
 
 ## Deployment and build order
 
-1. Deploy the reviewed backend commit with `deploy/rollout_existing.py --apply --expected-commit <reviewed SHA> --google-ios-client-id 451179869201-io7v9k8pv43ap31h8p7nq01jnrlshtt8.apps.googleusercontent.com`. The new flag validates the public ID, applies it only to the no-traffic candidate and checks it before promotion. It also verifies that the existing Google web client setting is unchanged. Structural checks now include native auth, account-deletion requirements and billing routes. Billing defaults off and does not remove existing beta grants. No schema migration is introduced by this branch, but the rollout still runs its normal backup/migration checks.
+1. Deploy the reviewed backend commit with `deploy/rollout_existing.py --apply --expected-commit <reviewed SHA> --google-ios-client-id 451179869201-io7v9k8pv43ap31h8p7nq01jnrlshtt8.apps.googleusercontent.com`. The flag validates the public ID, applies it only to the no-traffic candidate and checks it before promotion. It also verifies the existing Google web client remains unchanged. Structural checks include native auth, account deletion and billing routes. Unlike the original TestFlight foundation, the December candidate includes schema migrations for age/consent, founder grants, synchronization and moderation; run the reviewed normal backup/migration sequence. Configuration presence is not payment acceptance.
 2. Configure native auth and verify the new `/auth/deletion-requirements` and billing endpoints. Keep environment out of `local`/`development`; `/auth/dev` and demo token must remain disabled.
 3. Merge the frontend only after backend checks pass. Netlify then publishes the release sign-in UI and the association file. Verify the association URL returns JSON over HTTPS with no redirect; verify an authenticated account can still sign in on web.
 4. In `apps/mobile`, after the confirmed Expo project/environment is linked, run:

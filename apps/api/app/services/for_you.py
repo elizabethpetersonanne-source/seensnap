@@ -15,6 +15,7 @@ from app.services.discovery_decisions import excluded_title_ids
 from app.services.title_compatibility import scorer_for_user
 from app.services import taste_candidates as taste
 from app.services.concierge_runtime import request_runtime, ConciergeDeadlineExceeded
+from app.services.catalog_policy import is_adult_title
 
 
 def popularity(title):
@@ -36,6 +37,7 @@ def for_you_recommendations(
         ContentTitle.poster_url.is_not(None),
         ContentTitle.overview.is_not(None),
         ContentTitle.release_date <= date.today(),
+        ContentTitle.metadata_raw["adult"].as_boolean().is_not(True),
     )
     if want:
         query = query.where(ContentTitle.content_type == want)
@@ -156,6 +158,8 @@ def for_you_recommendations(
 
 def _results(db, user_id, pool, limit, offset, all_candidates):
     from app.api.routes.titles import _to_title_response
+    # Details enrichment may learn a flag after the candidate query.
+    pool = [title for title in pool if not is_adult_title(title)]
     scorer = scorer_for_user(db, user_id, pool)
     # Greedy composition has a stable prefix. Home needs only its visible
     # slice; sorting every remaining candidate adds quadratic CPU work.

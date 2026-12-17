@@ -160,6 +160,7 @@ export default function SignInScreen() {
         </View>
 
         {!appleAvailable && !googleAvailable && !DEV_AUTH_ENABLED ? <Text style={styles.error}>Sign-in is unavailable in this build. Please try reopening the app or contact SeenSnap support.</Text> : null}
+        <Text style={styles.legal}>SeenSnap is for adults aged 18 and over.</Text>
         {/* Legal */}
         <Text style={styles.legal}>
           By continuing you agree to SeenSnap's{" "}

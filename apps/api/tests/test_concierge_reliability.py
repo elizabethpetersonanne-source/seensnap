@@ -1,3 +1,4 @@
+from test_ai_consent import grant_concierge, consent_user
 from datetime import date
 from uuid import uuid4
 import httpx
@@ -37,8 +38,10 @@ def test_new_discovery_excludes_saved_and_temporarily_dismissed_but_list_search_
     fake_review(monkeypatch)
     monkeypatch.setattr(concierge, "_ground_suggestions", lambda *a: [t.id for t in rows])
     monkeypatch.setattr(concierge, "_intent_matched_catalog_batch", lambda *a, **kw: [])
+    grant_concierge(db, user.id)
     result = retrieval.retrieve(db, user_id=user.id, suggested_names=["Films"], constraints=concierge.ConciergeConstraints(), context=concierge.PersonalContext())
     assert len(result.title_ids) == 5 and not set(result.title_ids) & {t.id for t in rows[:2]}
+    grant_concierge(db, user.id)
     result = retrieval.retrieve(db, user_id=user.id, suggested_names=[], constraints=concierge.ConciergeConstraints(collection_scope="named_list", collection_list_id=str(wl.id)), context=concierge.PersonalContext())
     assert result.title_ids == [rows[0].id]
 
@@ -52,14 +55,15 @@ def test_partial_model_review_preserves_only_individually_verified_matches():
 
 
 def test_followup_keeps_filters_and_resolves_the_second_actual_title(db, monkeypatch):
+    user = consent_user(db); grant_concierge(db, user.id)
     rows = [ContentTitle(id=uuid4(), tmdb_id=i, content_type="movie", title=f"Title {i}") for i in range(2)]
     db.add_all(rows); db.commit()
     c = concierge.ConciergeConstraints(genres=["comedy"], year_min=1980, year_max=1989, required_providers=["netflix"], original_language="en")
     monkeypatch.setattr(concierge, "_call_configured_model", lambda *a, **kw: {"updates": {"moods": ["light"], "runtime_max": 90}})
-    result = refine_constraints(db, c, "Something lighter and under 90 minutes", [str(t.id) for t in rows])
+    result = refine_constraints(db, c, "Something lighter and under 90 minutes", [str(t.id) for t in rows], user_id=user.id)
     assert result.moods == ["light"] and result.runtime_max == 89
     assert result.year_min == 1980 and result.required_providers == ["netflix"] and result.original_language == "en"
-    result = refine_constraints(db, c, "more like the second one", [str(t.id) for t in rows])
+    result = refine_constraints(db, c, "more like the second one", [str(t.id) for t in rows], user_id=user.id)
     assert result.anchor_title_ids == [str(rows[1].id)] and result.genres == ["comedy"]
     assert c.anchor_title_ids == []
 
@@ -120,6 +124,7 @@ def test_explicit_rewatch_includes_unrated_watched_titles(db, monkeypatch):
     db.add_all([user, row]); db.flush()
     db.add(TitleWatchStatus(user_id=user.id, content_title_id=row.id, watched_state="watched")); db.commit()
     fake_review(monkeypatch)
+    grant_concierge(db, user.id)
     result = retrieval.retrieve(db, user_id=user.id, suggested_names=[], constraints=concierge.ConciergeConstraints(collection_scope="watched", rewatch_intent=True), context=concierge.PersonalContext())
     assert result.title_ids == [row.id]
 

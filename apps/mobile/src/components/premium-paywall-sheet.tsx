@@ -14,9 +14,9 @@ export function PremiumPaywallSheet({ visible, onClose }: { visible: boolean; on
       <ScrollView contentContainerStyle={{ padding: 24, gap: 20, maxWidth: 640, width: "100%", alignSelf: "center" }}>
         <Text style={{ color: colors.accent, fontFamily: fonts.serifBold, fontSize: 28 }}>SeenSnap Premium</Text>
         <Text style={{ color: colors.ink, fontFamily: fonts.sans, fontSize: 16, lineHeight: 24 }}>
-          {membership?.is_beta ? "Premium is included during beta. No purchase or cancellation is needed." : membership?.verified && membership.tier === "premium" ? "Your Premium membership is active." : "Check your membership and available Premium options."}
+          {membership?.is_lifetime ? "Your account includes Lifetime Premium. No purchase or cancellation is needed." : membership?.is_beta ? "Your complimentary beta Premium access is active. No purchase is needed." : membership?.verified && membership.tier === "premium" ? "Your Premium membership is active." : "Free includes three successful Concierge searches each month. Failed searches and empty results don't count."}
         </Text>
-        <Text style={{ color: colors.muted, fontSize: 16, lineHeight: 24 }}>Get recommendations from SeenSnap Concierge, explore your SceneDNA, and discover titles with your Watch Teams.</Text>
+        <Text style={{ color: colors.muted, fontSize: 16, lineHeight: 24 }}>Premium includes unlimited personal-use SeenSnap Concierge searches and follow-up refinements. Personalized Swipe, For You, SceneDNA, lists, ratings, Social and Watch Teams stay included on Free.</Text>
         <Pressable accessibilityRole="button" onPress={() => { onClose(); router.push("/settings/premium"); }} style={{ minHeight: 48, backgroundColor: colors.accent, borderRadius: 12, padding: 16 }}>
           <Text style={{ color: colors.background, fontFamily: fonts.sansSemiBold }}>View membership and benefits</Text>
         </Pressable>

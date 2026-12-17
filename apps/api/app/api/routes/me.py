@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
@@ -108,6 +108,8 @@ def check_username_availability(
 
 @router.patch("", response_model=ProfileResponse)
 def patch_me(payload: ProfileUpdateRequest, current_user: CurrentUser, db: DbSession) -> ProfileResponse:
+    from app.services.content_moderation import check_text
+    check_text(payload.username, payload.display_name, payload.bio)
     profile = _ensure_profile(db, current_user.id, current_user.email)
 
     if payload.username is not None:
@@ -137,6 +139,8 @@ def patch_me(payload: ProfileUpdateRequest, current_user: CurrentUser, db: DbSes
 
     if payload.avatar_url is not None:
         avatar = payload.avatar_url.strip()
+        if avatar and avatar != profile.avatar_url:
+            raise HTTPException(400, detail="Use Upload Photo to choose and check a new profile picture.")
         if '/media-assets/' in avatar:
             from uuid import UUID
             from app.models.team_state import MediaAsset
@@ -174,13 +178,21 @@ def upload_avatar(
     current_user: CurrentUser,
     db: DbSession,
     file: UploadFile = File(...),
+    safety_review_consent: bool = Form(False),
 ) -> ProfileResponse:
-    profile = _ensure_profile(db, current_user.id, current_user.email)
+    from app.db.read_phases import finish_read_phase
+    from app.services.media_assets import prepare_public_image
+    # Authentication has only read data. Release its connection while the
+    # provider checks the selected photo; never hold a row lock across I/O.
+    user_id, email = current_user.id, current_user.email
+    finish_read_phase(db)
+    checked_data = prepare_public_image(file.file, consent=safety_review_consent is True)
+    profile = _ensure_profile(db, user_id, email)
     from app.services.media_assets import store_image, remove_owned_asset
     db.scalar(select(User.id).where(User.id == current_user.id).with_for_update())
     db.refresh(profile)
     old_url = profile.avatar_url
-    profile.avatar_url = store_image(db, current_user.id, file.file, 'avatar')
+    profile.avatar_url = store_image(db, current_user.id, file.file, 'avatar', checked_data=checked_data)
     remove_owned_asset(db, old_url, owner_id=current_user.id)
     db.commit()
     db.refresh(profile)

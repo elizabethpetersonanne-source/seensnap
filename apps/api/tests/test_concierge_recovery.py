@@ -1,3 +1,4 @@
+from test_ai_consent import grant_concierge
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -21,6 +22,7 @@ def seed(db):
     user = User(id=uuid4(), email=f"{uuid4()}@example.invalid", auth_provider="test")
     title = ContentTitle(id=uuid4(), tmdb_id=345, content_type="movie", title="A comedy")
     db.add_all([user, title]); db.commit()
+    grant_concierge(db, user.id)
     return user, title
 
 
@@ -104,6 +106,7 @@ def test_parallel_claims_share_one_receipt_and_free_cap_is_atomic(db, monkeypatc
 
 def test_expired_reservations_release_cap_and_beta_has_no_cap(db, monkeypatch):
     from app.core.config import settings
+    monkeypatch.setattr(settings, "beta_premium_auto_grant", True)  # legacy beta behavior
     monkeypatch.setattr(settings, "concierge_max_concurrent_per_user", 20)  # isolate billing cap
     user, _ = seed(db)
     for i in range(3): claim(db, user.id, request(f"expire-{i:03}"))

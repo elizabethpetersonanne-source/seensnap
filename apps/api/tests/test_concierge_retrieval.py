@@ -1,3 +1,4 @@
+from test_ai_consent import grant_concierge
 from uuid import UUID, uuid4
 from app.models.content import ContentTitle
 from app.models.social import Watchlist, WatchlistItem, Rating
@@ -48,6 +49,7 @@ def test_named_list_uses_full_membership_before_budget(db, monkeypatch):
         [WatchlistItem(watchlist_id=wl.id, content_title_id=t.id, added_via="test") for t in rows]
     )
     db.commit()
+    grant_concierge(db, user.id)
     fake_review(monkeypatch)
     result = retrieve(
         db,
@@ -102,6 +104,7 @@ def test_different_options_excludes_before_refill(db, monkeypatch):
     )
     db.add(Rating(user_id=user.id, content_title_id=rows[-1].id, score=9, watched_state="watched"))
     db.commit()
+    grant_concierge(db, user.id)
     fake_review(monkeypatch)
     c = concierge.ConciergeConstraints(
         collection_scope="my_next_watch", excluded_title_ids=[str(t.id) for t in rows[:5]]
@@ -130,6 +133,7 @@ def test_semantic_search_continues_after_budget_without_rechecking_old_titles(db
     now = datetime.now(timezone.utc)
     db.add_all([WatchlistItem(watchlist_id=wl.id, content_title_id=t.id, added_via="test", created_at=now-timedelta(seconds=i)) for i,t in enumerate(rows)])
     db.commit()
+    grant_concierge(db, user.id)
     reviewed = []
     def review(intent, **kwargs):
         candidates = json.loads(kwargs["prompt_override"].split("Candidates: ")[1])

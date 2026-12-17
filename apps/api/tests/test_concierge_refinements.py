@@ -1,3 +1,4 @@
+from test_ai_consent import grant_concierge
 from uuid import uuid4
 import pytest
 from fastapi import HTTPException
@@ -16,6 +17,7 @@ def test_refinement_chain_undo_replay_and_stale_write(db, monkeypatch):
     decision = ConciergeDecision(None, constraints, "A comedy", [title.id], "partial")
     record = routes._persist_decision_record(db, user.id, decision, "A comedy")
     db.commit()
+    grant_concierge(db, user.id)
     calls = []
 
     def resolve(db, user_id, intent, **kwargs):
@@ -70,6 +72,7 @@ def test_foreign_decision_is_not_read(db):
     user = User(id=uuid4(), email="other@example.invalid", auth_provider="test")
     db.add(user)
     db.commit()
+    grant_concierge(db, user.id)
     with pytest.raises(HTTPException) as error:
         routes.post_concierge_refinement(
             uuid4(),
