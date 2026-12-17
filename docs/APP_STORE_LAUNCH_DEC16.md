@@ -23,16 +23,19 @@ A naturally expired beta grant does **not** disqualify an otherwise eligible exi
 
 ## What has evidence, and what does not
 
-- The last deployment output supplied by Elizabeth identifies backend **076568566f93c4f4d33e3332abbd951ac4f40fab**, migrations completed, structural checks passed, 100% traffic, concurrency 4. That output is historical evidence, not a December 16 live recheck.
+- A December 16 public API read confirms backend **076568566f93c4f4d33e3332abbd951ac4f40fab** still serving: health HTTP 200, revision `seensnap-api-staging-beta-076568566f-1796004182`. A database-backed missing-title probe returned the expected HTTP 404. These limited endpoint reads do not prove candidate deployment, native acceptance or resolution of slow loading. Earlier migration/structural-pass, 100%-traffic and concurrency-4 output remains historical configuration evidence; no new cloud configuration or deployment occurred.
 - Its status output showed Vertex / `gemini-3.5-flash-lite` / `us` and no RevenueCat secret key, webhook token, app ID or product allowlist. Billing was not verified operational. Re-read the serving revision before configuring release.
-- The launch changes add age eligibility, founder grants, consent before sharing personal Concierge context with Google, purchase synchronization improvements and moderation. Current checked source **`a4d523603d8b07fd0fedf1fff97ca193ddc398ab`** passed all three jobs in [verification run 49965698067](https://github.com/elizabethpetersonanne-source/seensnap/actions/runs/49965698067). These remain **candidate source changes** pending cloud deployment and device acceptance; completed static archive inspection is recorded below.
-- Fresh iOS/TestFlight-profile archive [3eda2f45-c1aa-43e9-82d6-f14f7e16da21](https://expo.dev/accounts/lizzy456/projects/seensnap/builds/3eda2f45-c1aa-43e9-82d6-f14f7e16da21) **succeeded as version 1.0.0 (6)** from that exact source with environment `preview` and automatic submission off. Its 25,549,397-byte IPA passed independent static inspection: app/team/version identity, signed entitlements, encryption declaration and configured API/trailer strings were checked. This does not verify live purchases or provider processing. No Apple upload or tester distribution has occurred. Build 5 is historical and should not be submitted as the final launch candidate. The separate native screenshot workflow passed compilation but its first capture attempt failed before sign-in on simulator signing/Keychain entitlements; a capture-only correction is being prepared. No usable image set is claimed yet.
+- The launch changes add age eligibility, founder grants, consent before sharing personal Concierge context with Google, purchase synchronization improvements and moderation. The previous source **`a4d523603d8b07fd0fedf1fff97ca193ddc398ab`** passed all three jobs in [verification run 49965698067](https://github.com/elizabethpetersonanne-source/seensnap/actions/runs/49965698067). These remain **candidate source changes** pending cloud deployment and device acceptance; completed static archive inspection is recorded below.
+- Current published candidate **`1ded3828134f01b0e5d4a769f77df2917b85d375`** includes the authentication recovery correction. **17 focused tests and independent review passed**. Full [verification run 49969752120](https://github.com/elizabethpetersonanne-source/seensnap/actions/runs/49969752120) succeeded: **395 API, 138 mobile and 44 deployment safety tests passed**, along with migrations through 0047, typecheck, dependency checks, web and iOS exports. The current actual-native capture run has passed compilation, simulator-entitlement verification and Metro prewarm; the UI capture step is running, with no complete screenshot set verified yet. Replacement EAS archive [dbdfe0fc-f8ca-45aa-a5ac-db0147b296b0](https://expo.dev/accounts/lizzy456/projects/seensnap/builds/dbdfe0fc-f8ca-45aa-a5ac-db0147b296b0) **succeeded as version 1.0.0 (7)** from this exact source, iOS `/apps/mobile`, profile `testflight`, environment `preview`, automatic submission off. Its 25,553,683-byte IPA passed independent static inspection, SHA256 `8e52cf417cb09ec3241ee544e890617fd38d18d7b6e51525ce17e20274c870ad`; identity/signing, encryption declaration and unchanged privacy manifests were checked. The Hermes bundle contains the new recovery text. No Apple upload/distribution occurred. This is source/build progress, not deployment or device acceptance.
+- Fresh iOS/TestFlight-profile archive [3eda2f45-c1aa-43e9-82d6-f14f7e16da21](https://expo.dev/accounts/lizzy456/projects/seensnap/builds/3eda2f45-c1aa-43e9-82d6-f14f7e16da21) **succeeded as version 1.0.0 (6)** from that exact source with environment `preview` and automatic submission off. Its 25,549,397-byte IPA passed independent static inspection, but a subsequent authentication source defect makes **Build 6 superseded/on hold**. The corrected candidate, full CI and replacement Build 7 are now complete as recorded above. Static inspection did not establish runtime authentication, live purchases or provider processing. No Apple upload or tester distribution has occurred. Build 5 is historical and should not be submitted as the final launch candidate. The separate native screenshot workflow compiled twice but stopped first on simulator Keychain entitlements and then on an incorrect capture-helper verification guard, despite successful signing. The capture guard is corrected and another actual-native capture run is underway. Neither attempt produced a usable marketing image set; no placeholder UI is substituted.
 - Stefan reported Paid Apps Agreement, banking, W-9, DSA trader verification and Small Business Program complete. Only investigate a new Apple notice; do not repeat these applications.
 - Root verified existing Apple group **22642421**, monthly product **6840814219**, annual product **6840813823**, matching the approved product IDs. Both are level 1. Store configuration progress is recorded below; verify both are complete before submission.
 
 ## App Store Connect working record
 
 Root's browser session on December 16 saved listing description, promotional text, keywords, copyright, subtitle and manual-release selection, with Entertainment and Social Networking categories. The correct privacy/support URLs and authorized review contact are saved. App download price is $0 with US base price. Public availability is one country (United States, available on app release); automatic future-country availability is off. Mac and Vision Pro availability are disabled.
+
+The version 1.0.0 App Review Notes draft is also saved/verified. It explains the candidate flows and explicitly warns that the final release build, working review login and purchase acceptance must be supplied before submission. Username/password fields remain blank; the draft is not proof of review readiness.
 
 The group English (US) name, both product localizations and review notes are saved. Both products are level 1, US-only, personal-only, with no introductory offers: $4.99 monthly and $39.99 annually upfront. Annual does not use a monthly-payment commitment alternative. Actual paywall review screenshots, tested review account access and the final build remain outstanding.
 
@@ -51,6 +54,61 @@ Use these tested public URLs (HTTPS and content verified December 16):
 **Do not use `/privacy-policy/`: it returned HTTP 404.** In-app `/privacy` and `/terms` redirect to the correct trailing-slash pages. Search retrieval failed to access these pages, but direct certificate-validated HTTPS succeeded; the findings above are based on the actual responses and page text.
 
 The website already prints the Miami office address. That does not establish that Apple's Lake Mary registered/trader record is wrong. Stefan must confirm the correct business record before any change.
+
+## Build 7 upload command — HOLD for coordinated release
+
+**Do not run this command yet.** Build 7 has passed source CI and static archive inspection, but no live/device acceptance or backend deployment is implied. Upload must wait for coordinated backend compatibility and tester readiness, or for Apple automatic internal distribution to be disabled and that change verified before an upload intended to remain undistributed. Distribution to testers always requires backend compatibility. **Never upload or distribute the superseded Build 6.**
+
+The existing internal TestFlight group was inspected and shows **“Automatic for Xcode Builds”** under Build Distribution, with no edit control shown. No setting was changed and no group was deleted. Build 4 remains in internal/external testing; Builds 5, 6 and 7 have not been uploaded. The EAS `--no-auto-testflight-setup` flag does not override existing Apple automation, so this command cannot promise upload without tester distribution. [Apple documents automatic versus manual internal distribution](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/).
+
+Expo project credentials for `com.seensnap.app` have **no remote App Store Connect submission key assigned**. This uses only the previously authorized owner-local Cloud Shell key. The command checks the local file and app/team, supplies the exact inspected Build 7 ID, and restores `eas.json` afterward. It has **not** been executed. No new key, credential workflow or remote assignment was created; no private key contents belong in Git or chat.
+
+After the hold is resolved, run in the owner's authenticated Cloud Shell checkout:
+
+```bash
+(
+set -e
+cd ~/seensnap-release/apps/mobile
+
+python3 - <<'PY'
+import json
+import subprocess
+from pathlib import Path
+
+key = Path.home() / "AuthKey_H7XZT5CV9U.p8"
+if not key.is_file():
+    raise SystemExit("Apple key file is missing from your Cloud Shell home folder.")
+
+path = Path("eas.json")
+original = path.read_bytes()
+config = json.loads(original)
+ios = config["submit"]["testflight"]["ios"]
+if str(ios.get("ascAppId")) != "6835181142" or ios.get("appleTeamId") != "7Z8CYNB749":
+    raise SystemExit("Unexpected Apple app or team. Stop and check the release checkout.")
+
+ios.update({
+    "ascApiKeyPath": str(key),
+    "ascApiKeyId": "H7XZT5CV9U",
+    "ascApiKeyIssuerId": "5c35dec5-62d7-48b8-9eff-f636ea07ad2a"
+})
+try:
+    path.write_text(json.dumps(config, indent=2) + "\n")
+    subprocess.run([
+        "npx", "--yes", "eas-cli@latest", "submit",
+        "--platform", "ios",
+        "--profile", "testflight",
+        "--id", "dbdfe0fc-f8ca-45aa-a5ac-db0147b296b0",
+        "--non-interactive",
+        "--no-wait",
+        "--no-auto-testflight-setup"
+    ], check=True)
+finally:
+    path.write_bytes(original)
+PY
+)
+```
+
+The exact candidate is `1ded3828134f01b0e5d4a769f77df2917b85d375`, version **1.0.0 (7)**. Do not substitute `--latest` or an older archive. Follow `deploy/DEC16_NONBILLING_ROLLOUT.md`; keep strict age enforcement off until compatible clients are available. This handoff changes no backend or RevenueCat settings. Apple processing, tester assignment and public review/release are separate steps.
 
 ## Remaining work that actually blocks a paid public launch
 
@@ -143,7 +201,7 @@ Keep aggregate evidence in the release record. Redact user IDs, prompts, tokens 
 1. Integrate all candidate changes, pass PostgreSQL CI and release checks, record the final SHA. Confirm legal/public SDK-key build variables before building. The profile remains named `testflight` and environment `preview`; these labels alone do not prove release readiness or prevent App Store submission.
 2. Deploy the exact SHA with the existing guarded rollout (backup, migration, candidate checks, exact revision traffic). Preserve concurrency 4 until measured evidence supports tuning. Record rollback revision and real SQL check results.
 3. Build a fresh EAS iOS store binary from the same SHA. Existing native project settings matter; run `npm ci`, `npx --yes eas-cli@latest env:pull preview --non-interactive`, `npm run release:check`, then `npx --yes eas-cli@latest build --platform ios --profile testflight`. Record the build ID and auto-incremented build number. A backend or Netlify deployment cannot update installed JavaScript/native assets; Expo Updates is disabled.
-4. Submit that exact build ID with the established secure App Store key procedure, then add it to the intended TestFlight groups after Apple processing. Existing Swedish testers can remain on TestFlight; refresh builds before expiry. Do not change their Apple storefront to work around a US-only public listing.
+4. The authentication fix and Build 7 now have source/static verification. Resolve the upload hold above: the existing internal group has automatic distribution enabled. Coordinate backend compatibility and tester release, or verify that Apple automation has been disabled, before running the prepared guarded local-key command for exact Build 7. Do not treat `--no-auto-testflight-setup` as a switch for existing Apple distribution settings. Existing Swedish testers can remain on TestFlight; refresh builds before expiry. Do not change their Apple storefront to work around a US-only public listing.
 5. Complete the above device/sandbox acceptance. Capture real screenshots from the tested candidate and inspect its aggregated native privacy report. With iPad support enabled, include the currently required iPad screenshot set, as well as the required iPhone set shown in App Store Connect. Do not manufacture UI screens or advertise unavailable features.
 6. Review temporary beta expiry from the API environment with its normal database configuration:
 

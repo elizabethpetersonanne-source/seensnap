@@ -1,16 +1,54 @@
 # Backend safety rollout and client handoff
 
-This prepares the approved age, privacy and moderation work. It does **not** configure RevenueCat, enable billing, submit an app, or certify public launch. The last supplied deployment receipt was `076568566f93c4f4d33e3332abbd951ac4f40fab`; re-read the serving service rather than treating that receipt as current.
+This prepares the approved age, privacy and moderation work. It does **not** configure RevenueCat, enable billing, submit an app, or certify public launch. The latest live health check still identified `076568566f93c4f4d33e3332abbd951ac4f40fab`; the commands below re-read the actual serving configuration before proceeding.
 
-The commands below must use the **final reviewed, published SHA containing this helper** on `codex/app-store-launch-readiness`. The earlier PR21 head `b4628673dcdacc3241195b22b2288ad5f2eeeeee` does not contain these rollout additions. Do not substitute it. Enter the final SHA supplied with the release handoff.
+The replacement product source is **`1ded3828134f01b0e5d4a769f77df2917b85d375`** on `codex/app-store-launch-readiness`. It includes the reviewed fix that preserves sign-in credentials during transient server failures, superseding Build 6. Full CI run `49969752120` passed (395 API, 138 mobile and 44 deployment tests, migrations, typecheck and exports). EAS archive `dbdfe0fc-f8ca-45aa-a5ac-db0147b296b0` succeeded as version **1.0.0 (7)** from this exact source, with automatic submission off. It has not been uploaded or distributed. This is not a claim of device acceptance or deployment. The commands pin this exact source; do not substitute an older release or an arbitrary latest commit.
+
+## Quick start: prepare the candidate only
+
+After full CI for the pinned source passes, open an authenticated Google Cloud Shell for `seensnap-staging` and paste this block once. It checks the existing configuration and whether Cloud Vision is already enabled; a failed check stops the operation without enabling services or changing IAM. Apple/RevenueCat credentials are not requested and remain local. Cloud Console/Cloud Shell access from this chat is currently blocked with HTTP 403, so this remains an operator handoff, not a completed rollout.
+
+**This backs up and migrates the shared database, including the approved founder cohort. It does not switch user traffic.** Use this quick start **or** the detailed steps below; do not start a second deployment while the first is running.
+
+```bash
+(
+set -e
+SEENSNAP_RELEASE=1ded3828134f01b0e5d4a769f77df2917b85d375
+cd ~/seensnap-release
+git diff --quiet
+git diff --cached --quiet
+git fetch origin codex/app-store-launch-readiness
+git merge-base --is-ancestor "$SEENSNAP_RELEASE" origin/codex/app-store-launch-readiness
+git checkout --detach "$SEENSNAP_RELEASE"
+test "$(git rev-parse HEAD)" = "$SEENSNAP_RELEASE"
+python3 deploy/launch_status.py
+python3 -u deploy/rollout_existing.py \
+  --age-eligibility-enforced true \
+  --moderation-image-provider vision \
+  --moderation-image-project seensnap-staging
+
+SEENSNAP_LOG=$(mktemp "$HOME/seensnap-candidate-XXXXXX.log")
+nohup python3 -u deploy/rollout_existing.py \
+  --apply --candidate-only \
+  --expected-commit "$SEENSNAP_RELEASE" \
+  --age-eligibility-enforced true \
+  --moderation-image-provider vision \
+  --moderation-image-project seensnap-staging \
+  > "$SEENSNAP_LOG" 2>&1 < /dev/null &
+SEENSNAP_PID=$!
+tail --pid="$SEENSNAP_PID" -f "$SEENSNAP_LOG"
+wait "$SEENSNAP_PID"
+)
+```
+
+Leave it running until the final JSON receipt. Success must say **`promotion: not performed`** and supply the tagged `candidate_api_base_url`. Keep that receipt and the printed rollback command. If it reports `STOPPED`, share that message; do not remove the checks or rerun concurrently. Missing Vision access is handled in step 2. Compatible-client availability, real photo/Concierge acceptance, and the separate promotion gate in steps 4–5 remain required. No RevenueCat or billing setting is changed.
 
 ## 1. Authenticate and pin the release
 
 Open Google Cloud Shell for `seensnap-staging`. Existing release checkout and gcloud authentication are prerequisites. No Apple key or RevenueCat secret needs to be pasted for this operation.
 
 ```bash
-read -r -p "Paste the final reviewed release SHA: " SEENSNAP_RELEASE
-export SEENSNAP_RELEASE
+export SEENSNAP_RELEASE=1ded3828134f01b0e5d4a769f77df2917b85d375
 (
 set -e
 cd ~/seensnap-release
