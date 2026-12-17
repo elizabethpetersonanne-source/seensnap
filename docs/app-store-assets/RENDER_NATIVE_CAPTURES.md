@@ -92,3 +92,9 @@ The Concierge frame intentionally shows its actual **starting screen**, without 
 - Upload only selected full-size artwork after review. Contact sheets, manifests and source captures are supporting review material.
 
 Run input-contract tests with `node --test docs/app-store-assets/render-native-captures.test.cjs`. They exercise rejection paths with temporary header-only bytes and never export fake UI or product screenshots.
+
+## Completed set and future re-renders
+
+Native run 49975215091 produced twelve verified originals. Renderer run 49978005715 produced twelve branded RGB PNGs and two contact sheets, visually reviewed. The exact native/capture/artwork sources are recorded in APP_STORE_EXECUTION_DEC16.md.
+
+The renderer-only workflow now uses explicit workflow_dispatch inputs `source_run` and `expected_capture_sha`. Temporary push/replay request files were removed after use so expired artifacts cannot silently affect later runs. Source artifact retention is finite; keep the delivered artwork kit and its unmodified manifests.

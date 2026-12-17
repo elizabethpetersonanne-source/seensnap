@@ -11,12 +11,6 @@ on:
         description: Exact 40-character commit recorded in capture-manifest.json
         required: true
         type: string
-  push:
-    branches:
-      - codex/app-store-launch-readiness
-      - main
-    paths:
-      - docs/app-store-assets/render-request.json
 
 permissions:
   contents: read
@@ -39,14 +33,9 @@ jobs:
           REQUEST_SHA: ${{ inputs.expected_capture_sha }}
         run: |
           python - <<'PY'
-          import json
           import os
-          from pathlib import Path
           import re
-          if os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch':
-              request = {'source_run': os.environ['REQUEST_RUN'], 'expected_capture_sha': os.environ['REQUEST_SHA']}
-          else:
-              request = json.loads(Path('docs/app-store-assets/render-request.json').read_text())
+          request = {'source_run': os.environ['REQUEST_RUN'], 'expected_capture_sha': os.environ['REQUEST_SHA']}
           run = str(request['source_run'])
           sha = request['expected_capture_sha']
           if not re.fullmatch(r'[1-9][0-9]{0,19}', run) or not re.fullmatch(r'[0-9a-f]{40}', sha):

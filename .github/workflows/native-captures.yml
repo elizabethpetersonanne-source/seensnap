@@ -7,13 +7,13 @@ on:
   # this push; manual dispatch is available after the workflow reaches main.
   # Product UI changes require an explicit fresh capture request; routine
   # app/auth releases must not cancel an in-flight screenshot session.
+  # Workflow-only edits and explicit replay requests need workflow_dispatch.
   push:
     branches:
       - codex/app-store-launch-readiness
       - main
     paths:
-      - ".github/workflows/native-captures.yml"
-      - "apps/mobile/capture/**"
+      - "apps/mobile/capture/store-screenshots.yaml"
       - "apps/mobile/scripts/capture-native.py"
       - "apps/mobile/scripts/tests/test_capture_native.py"
       - "apps/api/scripts/seed_native_capture.py"
@@ -271,7 +271,7 @@ jobs:
 
   artwork:
     needs: native
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
