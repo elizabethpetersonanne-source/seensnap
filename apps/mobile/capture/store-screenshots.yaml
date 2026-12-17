@@ -5,7 +5,7 @@ name: Real SeenSnap screens with isolated synthetic account
     clearState: true
 - extendedWaitUntil:
     visible: "Use a test email instead"
-    timeout: 120000
+    timeout: 180000
 - tapOn: "Use a test email instead"
 - tapOn: "you@example.com"
 - inputText: "screenshot@capture.seensnap.invalid"

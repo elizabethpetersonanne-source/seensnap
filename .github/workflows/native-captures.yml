@@ -142,8 +142,49 @@ jobs:
             -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/seensnap-derived" \
-            CODE_SIGNING_ALLOWED=NO build \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES build \
             2>&1 | tee "$RUNNER_TEMP/capture-logs/xcodebuild.log"
+      - name: Verify local simulator signing and preserve the built app
+        run: |
+          SEENSNAP_SIM_APP="$RUNNER_TEMP/seensnap-derived/Build/Products/Debug-iphonesimulator/SeenSnap.app"
+          codesign --verify "$SEENSNAP_SIM_APP"
+          codesign --display --entitlements - --xml "$SEENSNAP_SIM_APP" \
+            > "$RUNNER_TEMP/capture-logs/simulator-entitlements.plist"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import plistlib
+          import subprocess
+          temporary = Path(os.environ['RUNNER_TEMP'])
+          entitlements = plistlib.loads((temporary / 'capture-logs/simulator-entitlements.plist').read_bytes())
+          identifier = entitlements.get('application-identifier', '')
+          groups = entitlements.get('keychain-access-groups', [])
+          if not identifier.endswith('.com.seensnap.app') and not any(group.endswith('.com.seensnap.app') for group in groups):
+              raise SystemExit('Simulator app is missing the signing context required for real Keychain access.')
+          (temporary / 'simulator-build-source.json').write_text(json.dumps({
+              'schema_version': 1,
+              'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+              'configuration': 'Debug', 'platform': 'iphonesimulator',
+              'signing': 'local-ad-hoc-no-Apple-certificate',
+              'api': 'http://127.0.0.1:8000/api/v1',
+          }, indent=2) + '\n')
+          PY
+          tar -czf "$RUNNER_TEMP/seensnap-simulator-app.tar.gz" \
+            -C "$RUNNER_TEMP/seensnap-derived/Build/Products/Debug-iphonesimulator" SeenSnap.app
+      - name: Keep the simulator build for capture-only retries
+        uses: actions/upload-artifact@v4
+        with:
+          name: seensnap-simulator-app
+          path: |
+            ${{ runner.temp }}/seensnap-simulator-app.tar.gz
+            ${{ runner.temp }}/simulator-build-source.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Prewarm Metro before timing native UI startup
+        run: |
+          curl --fail --max-time 300 --output /dev/null \
+            'http://127.0.0.1:8081/.expo/.virtual-metro-entry.bundle?platform=ios&dev=true&minify=false'
       - name: Capture six real app screens on iPhone and iPad
         run: |
           python apps/mobile/scripts/capture-native.py \
