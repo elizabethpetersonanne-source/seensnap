@@ -76,21 +76,23 @@ def inventory():
 def prompt_key():
     if not sys.stdin.isatty():
         raise Stop("Use an interactive Cloud Shell terminal, not a pipe.")
-    print("Paste the same RevenueCat V1 key twice, pressing Enter after each prompt. "
-          "No characters will appear. Ctrl+C cancels.", flush=True)
+    print("Use Copy on SeenSnap's RevenueCat V1 key. Paste once and press Enter. "
+          "Input is hidden. Ctrl+C cancels.", flush=True)
     try:
         # Do not fall back to visible input, even on a disconnected terminal.
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
-            value = getpass.getpass("1/2 - Paste the V1 secret key now: ").strip()
+            value = getpass.getpass("Paste V1 key once: ").strip()
+            if value.count("sk_") > 1:
+                raise Stop("More than one key detected. Nothing written. "
+                           "Run again and paste the key only once.")
             if not re.fullmatch(r"sk_[A-Za-z0-9_-]{20,200}", value):
-                raise Stop("Expected a RevenueCat secret key starting with sk_.")
-            if value != getpass.getpass("2/2 - Paste that same key again: ").strip():
-                raise Stop("Values did not match.")
+                raise Stop("Expected one complete RevenueCat secret key starting with sk_. "
+                           "Nothing written. Copy the full key, not a masked preview.")
     except KeyboardInterrupt:
         raise Stop("Key entry cancelled. Nothing written. Rerun with the same key.") from None
     except EOFError:
-        raise Stop("Terminal input ended before confirmation. Nothing written. "
+        raise Stop("Terminal input ended before key entry. Nothing written. "
                    "Rerun the command on its own in Cloud Shell.") from None
     except (getpass.GetPassWarning, OSError, UnicodeError):
         raise Stop("Could not read hidden input safely. Nothing written. "
@@ -111,6 +113,7 @@ def provision(*, apply, grant):
     # are independent: the RevenueCat API key must never be the webhook header.
     for name in missing:
         payload = prompt_key() if name == API else secrets.token_hex(32).encode("ascii")
+        print(f"Creating {name} in Secret Manager...", flush=True)
         cloud("secrets", "create", name, "--data-file=-", "--replication-policy=automatic",
               f"--labels=provisioner={LABEL}", payload=payload)
         del payload

@@ -19,7 +19,7 @@ class SecretProvisioningTests(unittest.TestCase):
         self.ask = self.enterContext(patch.object(rc.getpass, "getpass"))
         self.enterContext(patch.object(rc.subprocess, "run", side_effect=self.gcloud))
         self.key, self.token = "sk_" + "x" * 32, "ab" * 32
-        self.ask.side_effect = [self.key, self.key]
+        self.ask.side_effect = [self.key]
         self.generate = self.enterContext(patch.object(rc.secrets, "token_hex", return_value=self.token))
         self.runner = rc.RUNNER
         self.project_number = rc.NUMBER
@@ -69,6 +69,7 @@ class SecretProvisioningTests(unittest.TestCase):
 
     def test_pipes_credentials_only_to_create_and_does_not_grant_by_default(self):
         rc.provision(apply=True, grant=False)
+        self.ask.assert_called_once()
         self.assertEqual(self.writes, [(rc.API, self.key.encode()), (rc.TOKEN, self.token.encode())])
         self.generate.assert_called_once_with(32)
         self.assertEqual(self.grants, [])
@@ -100,11 +101,14 @@ class SecretProvisioningTests(unittest.TestCase):
         self.assertFalse(self.writes or self.grants)
 
     def test_invalid_inputs_never_leave_a_partial_secret(self):
-        for inputs in (["appl_" + "x" * 32], [self.key, "typo"], ["Bearer " + self.token]):
-            self.ask.side_effect = inputs
-            with self.assertRaises(rc.Stop):
+        for value in ("appl_" + "x" * 32, self.key * 2, self.key + "\n" + self.key,
+                      "", "sk_•••••", "sk_short", "Bearer " + self.token):
+            self.ask.side_effect = [value]
+            with self.assertRaises(rc.Stop) as caught:
                 rc.provision(apply=True, grant=True)
+            self.assertNotIn(self.key, str(caught.exception) + self.output.getvalue())
         self.assertFalse(self.writes or self.grants)
+        self.generate.assert_not_called()
 
     def test_refuses_noninteractive_input(self):
         with patch.object(rc.sys.stdin, "isatty", return_value=False), self.assertRaises(rc.Stop):
@@ -115,11 +119,10 @@ class SecretProvisioningTests(unittest.TestCase):
     def test_terminal_interruptions_stop_before_any_write_without_echoing_details(self):
         for error, reason in ((KeyboardInterrupt, "cancelled"), (EOFError, "input ended"),
                               (OSError, "read hidden input"), (rc.getpass.GetPassWarning, "read hidden input")):
-            for before in ([], [self.key]):
-                with self.subTest(error=error, prompt=len(before)+1):
-                    self.ask.side_effect = before + [error(self.key)]
-                    with self.assertRaisesRegex(rc.Stop, reason) as caught:
-                        rc.provision(apply=True, grant=True)
-                    self.assertNotIn(self.key, str(caught.exception) + self.output.getvalue())
-                    self.assertFalse(self.writes or self.grants)
-                    self.generate.assert_not_called()
+            with self.subTest(error=error):
+                self.ask.side_effect = [error(self.key)]
+                with self.assertRaisesRegex(rc.Stop, reason) as caught:
+                    rc.provision(apply=True, grant=True)
+                self.assertNotIn(self.key, str(caught.exception) + self.output.getvalue())
+                self.assertFalse(self.writes or self.grants)
+                self.generate.assert_not_called()

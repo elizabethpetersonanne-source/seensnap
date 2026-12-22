@@ -12,8 +12,10 @@ SDK key; installed builds do not inherit it. None of this proves a purchase.
 
 Use the reviewed checkout, with SEENSNAP_RELEASE set to its full Git SHA.
 The first command verifies project and service identity without accessing values.
-For the second, generate a **V1** secret API key in SeenSnap's RevenueCat
-project only after the prompt is ready. Paste it twice at the hidden prompts.
+For the second, use the **V1** secret API key from SeenSnap's RevenueCat
+project. At `Paste V1 key once:`, copy the full key, paste once and press
+Enter. The prompt hides the key. A failed input check does not require a new
+key. The format check cannot establish whether RevenueCat accepts it.
 Never put it in shell history, chat, a client build, or a webhook.
 
 ```sh
