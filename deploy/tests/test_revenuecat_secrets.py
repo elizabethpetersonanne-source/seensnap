@@ -111,3 +111,15 @@ class SecretProvisioningTests(unittest.TestCase):
             rc.provision(apply=True, grant=True)
         self.ask.assert_not_called()
         self.assertFalse(self.writes or self.grants)
+
+    def test_terminal_interruptions_stop_before_any_write_without_echoing_details(self):
+        for error, reason in ((KeyboardInterrupt, "cancelled"), (EOFError, "input ended"),
+                              (OSError, "read hidden input"), (rc.getpass.GetPassWarning, "read hidden input")):
+            for before in ([], [self.key]):
+                with self.subTest(error=error, prompt=len(before)+1):
+                    self.ask.side_effect = before + [error(self.key)]
+                    with self.assertRaisesRegex(rc.Stop, reason) as caught:
+                        rc.provision(apply=True, grant=True)
+                    self.assertNotIn(self.key, str(caught.exception) + self.output.getvalue())
+                    self.assertFalse(self.writes or self.grants)
+                    self.generate.assert_not_called()

@@ -76,14 +76,25 @@ def inventory():
 def prompt_key():
     if not sys.stdin.isatty():
         raise Stop("Use an interactive Cloud Shell terminal, not a pipe.")
-    # Fail closed if the terminal cannot disable echo.
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        value = getpass.getpass("Paste the SeenSnap RevenueCat V1 secret API key (input hidden): ")
-        if not re.fullmatch(r"sk_[A-Za-z0-9_-]{20,200}", value):
-            raise Stop("Expected a RevenueCat secret key starting with sk_.")
-        if value != getpass.getpass("Confirm by pasting the same value again: "):
-            raise Stop("Values did not match.")
+    print("Paste the same RevenueCat V1 key twice, pressing Enter after each prompt. "
+          "No characters will appear. Ctrl+C cancels.", flush=True)
+    try:
+        # Do not fall back to visible input, even on a disconnected terminal.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            value = getpass.getpass("1/2 - Paste the V1 secret key now: ").strip()
+            if not re.fullmatch(r"sk_[A-Za-z0-9_-]{20,200}", value):
+                raise Stop("Expected a RevenueCat secret key starting with sk_.")
+            if value != getpass.getpass("2/2 - Paste that same key again: ").strip():
+                raise Stop("Values did not match.")
+    except KeyboardInterrupt:
+        raise Stop("Key entry cancelled. Nothing written. Rerun with the same key.") from None
+    except EOFError:
+        raise Stop("Terminal input ended before confirmation. Nothing written. "
+                   "Rerun the command on its own in Cloud Shell.") from None
+    except (getpass.GetPassWarning, OSError, UnicodeError):
+        raise Stop("Could not read hidden input safely. Nothing written. "
+                   "Open a fresh Cloud Shell terminal and rerun.") from None
     return value.encode("ascii")
 
 
