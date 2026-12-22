@@ -111,10 +111,12 @@ def _apply_subscriber(db: Session, user_id: UUID, subscriber: dict, *,
             if not isinstance(subscription.get("is_sandbox"), bool):
                 raise ValueError("Missing purchase environment")
             environment = "SANDBOX" if subscription["is_sandbox"] else "PRODUCTION"
-            # Sandbox receipts never unlock a regular account, even on this shared API.
-            if environment == "SANDBOX" and str(user_id) not in settings.billing_test_users():
+            if environment == "SANDBOX":
+                # A test receipt can mask the paid receipt for this SKU, even
+                # for an allowlisted tester. Preserve the paid grant separately.
                 sandbox_only_products.add(product)
-                continue
+                if str(user_id) not in settings.billing_test_users():
+                    continue
             starts = _date(subscription.get("purchase_date"))
             expires = _date(subscription.get("expires_date"))
             grace = _date(subscription.get("grace_period_expires_date"))

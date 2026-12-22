@@ -150,12 +150,30 @@ async function premiumHarness(options={}) {
     '@/lib/entitlement':{fetchEntitlement:async()=>options.membership||({tier:'free',sources:[],is_beta:false,verified:true,expires_at:null})},
     '@/lib/membership-events':{membershipChanged(){}},
     '@/lib/purchases':{nativePurchasesAvailable:true,storePackages:async()=>options.packages||[packageValue],buyPackage:async id=>{pendingStates.set(id,'verification');},restoreStorePurchases:async()=>({hasActiveSubscriptions:!!options.storeHasActive}),hasPendingPurchase:async id=>pendingStates.has(id),pendingPurchaseReason:async id=>pendingStates.get(id)||null,clearPendingPurchase:async id=>{pendingStates.delete(id);}},
-  },{process:{env:{}}});
+  },{process:{env:options.env??{}}});
   await act(async()=>{screen=renderer.create(React.createElement(mod.default));});
   const text=()=>JSON.stringify(screen.toJSON());
   const button=label=>screen.root.findAllByType('Pressable').find(node=>node.findAllByType('Text').flatMap(x=>x.props.children).flat(Infinity).join('').includes(label));
   return {screen,text,button,setSync(fn){sync=fn;},async switchAccount(){token='account-b';await act(async()=>screen.update(React.createElement(mod.default,{update:1})));},async close(){await act(async()=>screen.unmount());}};
 }
+
+test('only the internal billing build identifies an unlisted Free account; restore cannot unlock buying',async()=>{
+  const config={sandbox_tester:false,purchases_enabled:false,purchase_allowed:false};
+  const env={EXPO_PUBLIC_API_BASE_URL:'https://billing-sandbox---seensnap-api-staging-7znwtd6zta-uc.a.run.app/api/v1'};
+  const h=await premiumHarness({config,env});
+  try {
+    assert.ok(h.text().includes('Billing test account ID'));
+    assert.ok(h.text().includes('account-a'));
+    await h.switchAccount();
+    assert.ok(!h.text().includes('account-a') && h.text().includes('account-b'));
+    await act(async()=>h.button('Restore purchases').props.onPress());
+    assert.equal(h.button('Monthly Premium'),undefined);
+  } finally {await h.close();}
+  for(const options of [{config},{env}]) {
+    const other=await premiumHarness(options);
+    try {assert.ok(!other.text().includes('Billing test account ID'));} finally {await other.close();}
+  }
+});
 
 test('Apple success cannot claim Premium until server verification; pending purchase keeps restore available',async()=>{
   const h=await premiumHarness();

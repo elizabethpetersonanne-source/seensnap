@@ -8,7 +8,13 @@ In-App Purchase key showed valid. Both App Store Connect notification URLs
 were saved with the RevenueCat destination. EAS preview has the public Apple
 SDK key; installed builds do not inherit it. None of this proves a purchase.
 
-## Operator steps in Cloud Shell
+## Completed once in Cloud Shell — do not repeat for the tester upgrade
+
+The December 21 operator receipt confirms both secret versions are 1 and
+runtime access was granted. Revision `seensnap-api-staging-billing-sandbox-k1-w1`
+passed a synthetic TEST, with sales off and 100% of default traffic still on
+`seensnap-api-staging-beta-076568566f-1796004182`. The following commands
+document that bootstrap, not a way to redeploy the tester build.
 
 Use the reviewed checkout, with SEENSNAP_RELEASE set to its full Git SHA.
 The first command verifies project and service identity without accessing values.
@@ -45,17 +51,36 @@ These do not validate the provider key or customer entitlements.
    `seensnap-revenuecat-webhook-token`, copied privately from Secret Manager.
    Do not use the API key. Send a dashboard test. Confirm HTTP 200 and the
    matching app ID; do not weaken authentication or app-ID checks on failure.
-2. Use the internal `billing-device` profile for the new tag only after it
-   passes checks. The older `candidate-device` and store profile URLs are
-   intentionally unchanged. Never submit an ad-hoc build to Apple.
-3. Before a controlled purchase run, restrict buying to dedicated sandbox
-   users on the candidate and allowlist their SeenSnap UUIDs. The current
-   tester list affects grants, not who can see the purchase action. Leave
-   sales disabled until that restriction is validated. Exercise annual and
-   monthly prices and ownership, cancellation, renewal, expiry, refund,
-   restore, account switching and reinstall; verify the signed-in server
-   snapshot as well as delivery of actual events. Protect lifetime accounts.
-4. The billing candidate intentionally differs from the serving template.
+2. Build the reviewed internal `billing-device` profile for the existing
+   billing tag. Do not submit an ad-hoc build to Apple. With sales still off,
+   sign in with a dedicated new Free account, not a founder, beta or paid
+   account. Under SeenSnap Premium, check there are no purchase actions, use
+   Restore purchases to verify signed-in server sync with the provider, and
+   copy the selectable Billing test account ID at the bottom. Only this
+   internal endpoint shows the ID. Do not share access tokens or key values.
+3. From the reviewed repository root with SEENSNAP_RELEASE set to the full
+   tester upgrade SHA, run the first command to check the original k1-w1
+   deployment. After successful provider and account checks, run the second
+   and paste only dedicated test account UUIDs at the hidden prompt:
+
+   ```sh
+   python3 deploy/revenuecat_testers.py --expected-commit "$SEENSNAP_RELEASE"
+   python3 deploy/revenuecat_testers.py --expected-commit "$SEENSNAP_RELEASE" --apply
+   ```
+
+   This one-time step builds the committed API, moves only the sandbox tag,
+   and keeps BILLING_ENABLED false. BILLING_SANDBOX_SALES_ENABLED exposes
+   offers to signed-in allowlisted Free accounts only. It does not change
+   Apple's purchase environment. Confirm the device is using Apple sandbox
+   before testing. Stop if prompted for a real charge. After deployment,
+   confirm the stable traffic allocation, repeat the RevenueCat test and
+   reopen Premium. Check an unlisted account before and after restore too.
+4. Exercise annual and monthly pricing, ownership, cancellation, renewal,
+   expiry, refund, billing retry, restore, account switching and reinstall.
+   Verify the signed-in server snapshot and delivery of actual events. Keep
+   public sales off, remove the tester settings before public release, and
+   never carry the sandbox-only flag or tester IDs into the live rollout.
+5. The billing candidate intentionally differs from the serving template.
    The generic rollout guard should reject that difference. Do not bypass
    it or route users to this tag. Production requires a separate reviewed
    rollout preserving the verified secret references, compatible clients,

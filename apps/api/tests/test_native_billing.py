@@ -159,6 +159,66 @@ def test_disabling_new_sales_keeps_subscription_lifecycle_running(db, buyer, mon
     billing.verify_webhook('Bearer test-webhook-token')
 
 
+def test_sandbox_offer_scope_follows_signed_in_user_through_restore(db, buyer, monkeypatch):
+    from app.api.routes.billing import configuration
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.dependencies import get_current_user, get_db
+    from app.api.routes.billing import router
+
+    other = User(id=uuid4(), email=f'{uuid4()}@example.invalid', auth_provider='google')
+    db.add(other); db.commit()
+    annual = 'com.seensnap.premium.annual'
+    monkeypatch.setattr(settings, 'premium_product_ids', f'{PRODUCT},{annual}')
+    monkeypatch.setattr(settings, 'billing_enabled', False)
+    monkeypatch.setattr(settings, 'billing_test_user_ids', str(buyer.id))
+    assert not configuration(buyer, db)['purchases_enabled']  # receipt testing alone cannot enable sales
+    monkeypatch.setattr(settings, 'billing_sandbox_sales_enabled', True)
+    monkeypatch.setenv('K_REVISION', 'seensnap-api-staging-billing-sandbox-test')
+    settings.validate_production_safety()
+    app = FastAPI()
+    app.include_router(router, prefix='/billing')
+    app.dependency_overrides[get_db] = lambda: db
+    with TestClient(app) as client:
+        assert client.get('/billing/config').status_code == 401
+        app.dependency_overrides[get_current_user] = lambda: buyer
+        tester = client.get('/billing/config').json()
+        assert tester['purchases_enabled'] and tester['purchase_allowed'] and tester['sandbox_tester']
+        assert tester['product_ids'] == sorted([annual, PRODUCT])
+        set_snapshot(monkeypatch, snapshot(buyer, is_sandbox=True))
+        billing.sync_purchases(db, buyer.id)
+        assert not client.get('/billing/config').json()['purchase_allowed']
+        app.dependency_overrides[get_current_user] = lambda: other
+        spoof = {'user_id': str(buyer.id), 'sandbox_tester': 'true'}
+        regular = client.get('/billing/config', params=spoof).json()
+        assert regular == {'available': True, 'purchases_enabled': False, 'purchase_allowed': False,
+                           'sandbox_tester': False, 'product_ids': []}
+        set_snapshot(monkeypatch, snapshot(other))
+        billing.sync_purchases(db, other.id)
+        assert access(db, other).tier == 'premium'  # existing production restore still works
+        assert client.get('/billing/config').json() == regular
+
+
+def test_sandbox_sales_reject_unsafe_startup_settings(buyer, monkeypatch):
+    monkeypatch.setattr(settings, 'billing_sandbox_sales_enabled', True)
+    monkeypatch.setattr(settings, 'billing_enabled', False)
+    monkeypatch.setattr(settings, 'billing_test_user_ids', str(buyer.id))
+    monkeypatch.setenv('K_REVISION', 'seensnap-api-staging-beta-stable')
+    with pytest.raises(RuntimeError, match='sandbox revision'):
+        settings.validate_production_safety()
+    monkeypatch.setenv('K_REVISION', 'seensnap-api-staging-billing-sandbox-test')
+    for key, value in [('billing_test_user_ids', ''), ('billing_enabled', True),
+                       ('beta_premium_auto_grant', True), ('revenuecat_webhook_token', '')]:
+        with monkeypatch.context() as patch:
+            patch.setattr(settings, key, value)
+            with pytest.raises(RuntimeError):
+                settings.validate_production_safety()
+    monkeypatch.setattr(settings, 'billing_sandbox_sales_enabled', False)
+    monkeypatch.setattr(settings, 'billing_enabled', True)
+    with pytest.raises(RuntimeError, match='Public purchases'):
+        settings.validate_production_safety()
+
+
 def test_sync_endpoint_requires_login_and_ignores_forged_target(db, buyer, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

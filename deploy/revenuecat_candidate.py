@@ -58,12 +58,12 @@ def secret_refs(key_version, token_version):
     return refs
 
 
-def revision_view(service, name):
+def revision_view(service, name, *, image=IMAGE):
     rev = r.cloud(PROJECT, "run", "revisions", "describe", name, f"--region={r.REGION}")
     meta = rev["metadata"]
     require(meta["name"] == name and meta["labels"]["serving.knative.dev/service"] == r.SERVICE,
             "Unexpected revision identity.")
-    require(rev["spec"]["containers"][0]["image"] == IMAGE, "Unexpected candidate image.")
+    require(rev["spec"]["containers"][0]["image"] == image, "Unexpected candidate image.")
     return {**service, "spec": {"template": {"spec": rev["spec"],
             "metadata": {"annotations": meta.get("annotations", {})}}}}
 
@@ -124,10 +124,10 @@ def request(path, token=None):
         conn.close()
 
 
-def probe(target, token_version):
+def probe(target, token_version, *, commit=COMMIT):
     r.probe(f"https://{TEST_HOST}")
     status, health = request("/health")
-    require(status == 200 and health.get("commit") == COMMIT and health.get("revision") == target,
+    require(status == 200 and health.get("commit") == commit and health.get("revision") == target,
             "Tagged URL did not serve the expected revision.")
     require(request(WEBHOOK)[0] == 401, "Webhook did not reject a missing credential.")
     result = subprocess.run([

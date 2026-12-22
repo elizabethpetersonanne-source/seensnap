@@ -41,6 +41,13 @@ class PublicLaunchCheckTests(unittest.TestCase):
         for value in ("secret-never-print", "private-secret-name", "private-app-value", "private-apple-key-secret", "private-apple-key-id", "00000000-0000-4000-8000-000000000001"):
             self.assertNotIn(value, json.dumps(result))
 
+    def test_tester_only_sales_are_not_a_public_release(self):
+        for flag in ("true", {"valueFrom": {"secretKeyRef": {}}}):
+            with self.subTest(flag=flag):
+                result = assess(service(dict(self.configured(), BILLING_SANDBOX_SALES_ENABLED=flag)))
+                self.assertFalse(result["configuration_passed"])
+                self.assertIn("BILLING_SANDBOX_SALES_ENABLED", result["configuration_blockers"][0])
+
     def test_apple_deletion_requires_both_credentials_and_registered_identity(self):
         for field in ("APPLE_SIGNIN_PRIVATE_KEY", "APPLE_SIGNIN_KEY_ID", "APPLE_BUNDLE_ID", "IOS_TEAM_ID"):
             with self.subTest(field=field):

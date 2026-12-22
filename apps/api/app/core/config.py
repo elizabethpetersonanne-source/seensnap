@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,6 +29,7 @@ class Settings(BaseSettings):
     beta_premium_auto_grant: bool = False
     billing_test_user_ids: str = ""  # UUID allowlist; complimentary grants retained but ignored while testing
     billing_enabled: bool = False
+    billing_sandbox_sales_enabled: bool = False
     revenuecat_secret_api_key: str = ""
     revenuecat_webhook_token: str = ""
     revenuecat_app_id: str = ""
@@ -102,10 +104,16 @@ class Settings(BaseSettings):
 
     def validate_production_safety(self) -> None:
         """Raise on startup if production environment has unsafe credentials."""
-        self.billing_test_users()  # fail on malformed cohort IDs at startup
-        if self.billing_enabled and self.beta_premium_auto_grant:
-            raise RuntimeError("Disable BETA_PREMIUM_AUTO_GRANT before enabling public purchases.")
-        if self.billing_enabled and not all([self.revenuecat_secret_api_key,
+        testers = self.billing_test_users()  # fail on malformed cohort IDs at startup
+        sandbox_revision = os.getenv("K_REVISION", "").startswith("seensnap-api-staging-billing-sandbox-")
+        if self.billing_enabled and (sandbox_revision or self.billing_sandbox_sales_enabled):
+            raise RuntimeError("Public purchases must stay disabled during sandbox testing.")
+        if self.billing_sandbox_sales_enabled and not (sandbox_revision and testers):
+            raise RuntimeError("Sandbox offers require a tagged billing sandbox revision and explicit testers.")
+        selling = self.billing_enabled or self.billing_sandbox_sales_enabled
+        if selling and self.beta_premium_auto_grant:
+            raise RuntimeError("Disable BETA_PREMIUM_AUTO_GRANT before enabling purchases.")
+        if selling and not all([self.revenuecat_secret_api_key,
             self.revenuecat_webhook_token, self.revenuecat_app_id, self.premium_products()]):
             raise RuntimeError("Billing is enabled but its server verification configuration is incomplete.")
         if self.is_production and self.app_auth_secret in _UNSAFE_SECRETS:

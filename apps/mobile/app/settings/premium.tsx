@@ -71,6 +71,7 @@ export default function PremiumSettings() {
 
   async function transact(pack?: StorePackage) {
     if (!sessionToken || !user || operation.current || !billing?.available) return;
+    if (pack && (!billing.purchases_enabled || !billing.purchase_allowed || verificationPending || membership?.tier !== "free")) return;
     reads.current++;
     operation.current = true; setBusy(true); setError(null); setNotice(null);
     const token = sessionToken;
@@ -107,7 +108,7 @@ export default function PremiumSettings() {
         ? "Apple has finished the purchase step. Verification is still pending. Use Restore purchases to check again; don't purchase again."
         : pendingReason === "approval" ? "Your purchase is still awaiting approval. Follow Apple's payment instructions, then restore again."
         : restored?.hasActiveSubscriptions ? "Apple reports an active subscription, but it could not be verified for this SeenSnap account. Sign in to the SeenSnap account used for the purchase or contact support."
-        : "No active App Store subscription was found for this account. You can choose a plan when you're ready.");
+        : "No active App Store subscription was found for this account.");
     } catch (err) {
       if (!valid()) return;
       const purchaseError = err as { userCancelled?: boolean; code?: string };
@@ -142,7 +143,7 @@ export default function PremiumSettings() {
         <Text style={{ ...text, color: colors.accent }}>With SeenSnap Premium</Text>
         <Text style={text}>Unlimited personal-use SeenSnap Concierge searches and follow-up refinements. Find something for your mood, explore an idea, and keep refining.</Text>
         <Text style={text}>Personalized Swipe and For You, SceneDNA matching, ratings and rankings, lists, Social and Watch Teams are included on Free too. Your recommendations are just as personalized on either plan.</Text>
-        {billing?.purchase_allowed ? <View style={{ gap: 16 }}>
+        {billing?.purchases_enabled && billing.purchase_allowed && membership.tier === "free" ? <View style={{ gap: 16 }}>
           {packages.length === 0 ? <Text style={text}>Subscription options are temporarily unavailable. Please retry.</Text> : packages.map(pack => <Pressable key={pack.identifier} accessibilityRole="button" disabled={busy || verificationPending} onPress={() => void transact(pack)} style={{ minHeight: 64, padding: 16, borderRadius: 12, backgroundColor: colors.accent, opacity: busy || verificationPending ? 0.6 : 1 }}>
             <Text style={{ ...text, color: colors.background, fontFamily: fonts.sansSemiBold }}>{pack.product.subscriptionPeriod === "P1Y" ? "Annual" : "Monthly"} Premium</Text>
             {pack.product.subscriptionPeriod === "P1Y" ? <Text style={{ ...text, color: colors.background }}>Recommended</Text> : null}
@@ -161,6 +162,12 @@ export default function PremiumSettings() {
         {link("Terms of Service", process.env.EXPO_PUBLIC_TERMS_URL || "https://seensnap.app/terms")}
         {link("Privacy Policy", process.env.EXPO_PUBLIC_PRIVACY_URL || "https://seensnap.app/privacy")}
         {link("Contact support", "mailto:support@seensnap.com")}
+        {process.env.EXPO_PUBLIC_API_BASE_URL === "https://billing-sandbox---seensnap-api-staging-7znwtd6zta-uc.a.run.app/api/v1"
+          && membership.tier === "free" && billing?.available && !billing.sandbox_tester && !billing.purchases_enabled && user?.user_id
+          ? <View style={{ gap: 4 }}>
+            <Text style={text}>Billing test account ID</Text>
+            <Text selectable style={text}>{user.user_id}</Text>
+          </View> : null}
       </> : null}
     </ScrollView>
   </SafeAreaView>;

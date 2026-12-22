@@ -45,6 +45,8 @@ def assess(service, expected_commit=None):
         blockers.append("Serving revision must identify its full release commit.")
     if expected_commit and commit != expected_commit:
         blockers.append("Serving release does not match --expected-commit.")
+    if "BILLING_SANDBOX_SALES_ENABLED" in env and value("BILLING_SANDBOX_SALES_ENABLED").lower() != "false":
+        blockers.append("Disable BILLING_SANDBOX_SALES_ENABLED before public launch.")
     for name, expected in (("BILLING_ENABLED", "true"), ("BETA_PREMIUM_AUTO_GRANT", "false"),
                            ("AGE_ELIGIBILITY_ENFORCED", "true")):
         if value(name).lower() != expected:
