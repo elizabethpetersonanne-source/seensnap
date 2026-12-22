@@ -48,6 +48,12 @@ class PublicLaunchCheckTests(unittest.TestCase):
                 self.assertFalse(result["configuration_passed"])
                 self.assertIn("BILLING_SANDBOX_SALES_ENABLED", result["configuration_blockers"][0])
 
+    def test_member_override_must_be_absent_even_after_expiry(self):
+        for key in ("BILLING_SANDBOX_MEMBER_ID", "BILLING_SANDBOX_MEMBER_UNTIL"):
+            values = self.configured()
+            values[key] = "1"
+            self.assertFalse(assess(service(values))["configuration_passed"])
+
     def test_apple_deletion_requires_both_credentials_and_registered_identity(self):
         for field in ("APPLE_SIGNIN_PRIVATE_KEY", "APPLE_SIGNIN_KEY_ID", "APPLE_BUNDLE_ID", "IOS_TEAM_ID"):
             with self.subTest(field=field):

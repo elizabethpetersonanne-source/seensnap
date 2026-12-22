@@ -90,7 +90,8 @@ def check_service(service, refs, target):
     require(spec.get("containerConcurrency") == 4 and spec.get("serviceAccountName") == RUNNER and all(
         env.get(k, {}).get("value") == v for k, v in {**SAFETY, "SEENSNAP_RELEASE_COMMIT": COMMIT}.items()
     ), "Source safety settings, concurrency or release changed.")
-    require(not (set(FLAGS) | set(refs) | {"BILLING_TEST_USER_IDS"}) & env.keys(),
+    require(not (set(FLAGS) | set(refs) | {"BILLING_TEST_USER_IDS", "BILLING_SANDBOX_SALES_ENABLED",
+                 "BILLING_SANDBOX_MEMBER_ID", "BILLING_SANDBOX_MEMBER_UNTIL"}) & env.keys(),
             "Source contains existing billing settings; inspect before proceeding.")
     r.verify_serving_baseline(PROJECT, source, SAFETY)
     # Compare *all* other environment entries and runtime settings with the

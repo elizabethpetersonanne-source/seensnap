@@ -85,6 +85,62 @@ def test_lifetime_test_override_is_reversible_and_refund_cannot_remove_cohort(db
     assert lifetime.revoked_at is None
 
 
+def test_temporary_member_test_expires_on_reads_and_preserves_paid_access(db, monkeypatch):
+    from app.api.routes.billing import configuration
+    user, other = member(db), member(db)
+    lifetime = grant(db, user, "founder_lifetime")
+    second = grant(db, other, "founder_lifetime")
+    start = datetime.now(timezone.utc) - timedelta(days=1)
+    lifetime.starts_at = second.starts_at = start
+    db.commit()
+    monkeypatch.setenv("K_REVISION", "seensnap-api-staging-billing-sandbox-test")
+    clock = int(NOW.timestamp())
+    monkeypatch.setattr("app.core.config.time", lambda: clock)
+    for key, value in dict(billing_sandbox_member_id=user.id, billing_sandbox_member_until=clock+86400,
+                           billing_test_user_ids="", billing_sandbox_sales_enabled=True, billing_enabled=False,
+                           premium_product_ids=PRODUCT, revenuecat_webhook_token="test", revenuecat_app_id="test",
+                           revenuecat_secret_api_key="test", beta_premium_auto_grant=False).items():
+        monkeypatch.setattr(settings, key, value)
+    settings.validate_production_safety()
+    assert configuration(user, db)["purchase_allowed"]
+    assert not configuration(other, db)["purchases_enabled"]
+    assert entitlements.resolve_entitlement(db, other.id).is_lifetime
+    paid = grant(db, user, "purchase", payload={"provider":"revenuecat", "environment":"PRODUCTION"})
+    paid.starts_at, paid.ends_at = start, start+timedelta(days=5)
+    db.commit()
+    billing._apply_subscriber(db, user.id, {"original_app_user_id":str(user.id), "subscriptions":{}},
+                              snapshot_started_at=NOW, now=NOW)
+    db.commit()
+    assert paid.revoked_at is None and not configuration(user, db)["purchase_allowed"]
+    sandbox = grant(db, user, "purchase", payload={"provider":"revenuecat", "environment":"SANDBOX"})
+    sandbox.starts_at = start
+    db.commit()
+    clock += 86400
+    assert not configuration(user, db)["purchases_enabled"]
+    assert entitlements.resolve_entitlement(db, user.id).sources == ["founder_lifetime", "purchase"]
+    assert lifetime.revoked_at is None and entitlements.resolve_entitlement(db, user.id).is_lifetime
+    settings.validate_production_safety()  # A later cold start must also work.
+
+
+def test_temporary_member_test_cannot_mix_with_stable_or_permanent_testers(monkeypatch):
+    clock = int(NOW.timestamp())
+    monkeypatch.setattr("app.core.config.time", lambda: clock)
+    member_id = uuid4()
+    config = Settings(_env_file=None, billing_sandbox_member_id=member_id, billing_sandbox_member_until=clock+300,
+                      billing_sandbox_sales_enabled=True, revenuecat_secret_api_key="test", revenuecat_app_id="test",
+                      revenuecat_webhook_token="test", premium_product_ids=PRODUCT)
+    monkeypatch.setenv("K_REVISION", "seensnap-api-staging-stable")
+    with pytest.raises(RuntimeError):
+        config.validate_production_safety()
+    monkeypatch.setenv("K_REVISION", "seensnap-api-staging-billing-sandbox-test")
+    for key, value in (("billing_sandbox_member_until", 0), ("billing_sandbox_member_until", clock+86401),
+                       ("billing_test_user_ids", str(uuid4())), ("billing_sandbox_member_id", None),
+                       ("billing_enabled", True), ("billing_sandbox_sales_enabled", False)):
+        with monkeypatch.context() as tmp, pytest.raises(RuntimeError):
+            tmp.setattr(config, key, value)
+            config.validate_production_safety()
+
+
 def test_new_accounts_are_not_automatically_premium_and_public_billing_forbids_beta_grants(db):
     config = Settings(_env_file=None)
     assert config.beta_premium_auto_grant is False

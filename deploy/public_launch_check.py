@@ -47,6 +47,8 @@ def assess(service, expected_commit=None):
         blockers.append("Serving release does not match --expected-commit.")
     if "BILLING_SANDBOX_SALES_ENABLED" in env and value("BILLING_SANDBOX_SALES_ENABLED").lower() != "false":
         blockers.append("Disable BILLING_SANDBOX_SALES_ENABLED before public launch.")
+    if {"BILLING_SANDBOX_MEMBER_ID", "BILLING_SANDBOX_MEMBER_UNTIL"} & env.keys():
+        blockers.append("Remove temporary sandbox member settings before public launch.")
     for name, expected in (("BILLING_ENABLED", "true"), ("BETA_PREMIUM_AUTO_GRANT", "false"),
                            ("AGE_ELIGIBILITY_ENFORCED", "true")):
         if value(name).lower() != expected:

@@ -100,6 +100,10 @@ def _apply_subscriber(db: Session, user_id: UUID, subscriber: dict, *,
         subscriber = {**subscriber, "subscriptions": {}}
     incoming = []
     sandbox_only_products = set()
+    # The internal member test uses the same account as the public service.
+    # This tag must never write or revoke that member's real receipt, even
+    # if the provider returns an empty snapshot or the test window has ended.
+    sandbox_member = settings.billing_sandbox_sales_enabled and settings.billing_sandbox_member_id == user_id
     try:
         for product, subscription in subscriber["subscriptions"].items():
             if product not in settings.premium_products():
@@ -111,6 +115,8 @@ def _apply_subscriber(db: Session, user_id: UUID, subscriber: dict, *,
             if not isinstance(subscription.get("is_sandbox"), bool):
                 raise ValueError("Missing purchase environment")
             environment = "SANDBOX" if subscription["is_sandbox"] else "PRODUCTION"
+            if sandbox_member and environment != "SANDBOX":
+                continue
             if environment == "SANDBOX":
                 # A test receipt can mask the paid receipt for this SKU, even
                 # for an allowlisted tester. Preserve the paid grant separately.
@@ -150,6 +156,8 @@ def _apply_subscriber(db: Session, user_id: UUID, subscriber: dict, *,
         grant.updated_at = now
     for grant in existing:
         if grant.payload.get("provider") == "revenuecat" and grant.id not in received:
+            if sandbox_member and grant.payload.get("environment") != "SANDBOX":
+                continue
             # A sandbox receipt must not overwrite a production subscription
             # with the same product ID. Retain its verified expiry; never extend.
             if grant.payload.get("environment") == "PRODUCTION" and grant.provider_product_id in sandbox_only_products:

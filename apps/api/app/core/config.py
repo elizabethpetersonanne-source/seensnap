@@ -1,5 +1,7 @@
 import os
 from pathlib import Path
+from time import time
+from uuid import UUID
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -30,6 +32,9 @@ class Settings(BaseSettings):
     billing_test_user_ids: str = ""  # UUID allowlist; complimentary grants retained but ignored while testing
     billing_enabled: bool = False
     billing_sandbox_sales_enabled: bool = False
+    # A temporary internal session is separate from the App Review tester list.
+    billing_sandbox_member_id: UUID | None = None
+    billing_sandbox_member_until: int = 0  # fixed Unix deadline, never renewed on startup
     revenuecat_secret_api_key: str = ""
     revenuecat_webhook_token: str = ""
     revenuecat_app_id: str = ""
@@ -88,8 +93,11 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.cors_allowed_origins.split(",") if o.strip()]
 
     def billing_test_users(self) -> set[str]:
-        from uuid import UUID
-        return {str(UUID(value.strip())) for value in self.billing_test_user_ids.split(",") if value.strip()}
+        users = {str(UUID(value.strip())) for value in self.billing_test_user_ids.split(",") if value.strip()}
+        if (self.billing_sandbox_sales_enabled and not self.billing_enabled
+                and self.billing_sandbox_member_id and time() < self.billing_sandbox_member_until):
+            users.add(str(self.billing_sandbox_member_id))
+        return users
 
     def premium_products(self) -> set[str]:
         return {value.strip() for value in self.premium_product_ids.split(",") if value.strip()}
@@ -108,7 +116,13 @@ class Settings(BaseSettings):
         sandbox_revision = os.getenv("K_REVISION", "").startswith("seensnap-api-staging-billing-sandbox-")
         if self.billing_enabled and (sandbox_revision or self.billing_sandbox_sales_enabled):
             raise RuntimeError("Public purchases must stay disabled during sandbox testing.")
-        if self.billing_sandbox_sales_enabled and not (sandbox_revision and testers):
+        member = self.billing_sandbox_member_id
+        if member is not None or self.billing_sandbox_member_until:
+            if not (sandbox_revision and self.billing_sandbox_sales_enabled and not self.billing_test_user_ids
+                    and member is not None and member.int and 0 < self.billing_sandbox_member_until <= time() + 86400):
+                raise RuntimeError("Temporary testing requires one member and a bounded sandbox-only deadline.")
+        # Expiry disables the override on the next read, not the service on its next cold start.
+        if self.billing_sandbox_sales_enabled and not (sandbox_revision and (testers or member)):
             raise RuntimeError("Sandbox offers require a tagged billing sandbox revision and explicit testers.")
         selling = self.billing_enabled or self.billing_sandbox_sales_enabled
         if selling and self.beta_premium_auto_grant:

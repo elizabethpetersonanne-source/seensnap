@@ -87,6 +87,35 @@ class TesterRollout(unittest.TestCase):
             t.run(base.HEAD, True)
         self.deploy.assert_not_called()
 
+    def test_member_profile_only_accepts_one_seen_snap_share(self):
+        url = "https://seensnapalpha.netlify.app/profile/" + UID
+        self.prompt.return_value = url
+        self.assertEqual(t.testers(True), [UID])
+        for value in (UID, url + "?other=" + UID, url + "," + url, url.replace("profile", "lists"),
+                      url.replace(".app/", ".app.example/"), url + "|BILLING_ENABLED=true",
+                      url.replace(UID, "00000000-0000-0000-0000-000000000000")):
+            self.prompt.return_value = value
+            with self.assertRaises(RuntimeError):
+                t.testers(True)
+
+    def test_member_mode_is_temporary_and_does_not_write_a_permanent_tester_id(self):
+        self.prompt.return_value = "Test, Person on SeenSnap — https://seensnapalpha.netlify.app/profile/" + UID
+        for target in (self.after["spec"]["template"]["spec"], self.revisions[TARGET]["spec"]):
+            env = target["containers"][0]["env"]
+            env[:] = [e for e in env if e["name"] != "BILLING_TEST_USER_IDS"]
+            env.extend([{"name": "BILLING_SANDBOX_MEMBER_ID", "value": UID},
+                        {"name": "BILLING_SANDBOX_MEMBER_UNTIL", "value": "1800086400"}])
+        with patch.object(t, "time", return_value=1800000000):
+            t.run(base.HEAD, True, member_profile=True)
+        args = self.deploy.call_args.args
+        self.assertIn("--no-traffic", args)
+        self.assertIn("--tag=billing-sandbox", args)
+        self.assertNotIn("BILLING_TEST_USER_IDS", " ".join(args))
+        self.assertIn("BILLING_ENABLED=false", " ".join(args))
+        self.assertIn("member_test_ends_utc", self.output.getvalue())
+        self.assertNotIn(UID, self.output.getvalue())
+        self.assertNotIn("Test, Person", " ".join(args))
+
     def test_restricted_probe_and_deploy(self):
         t.run(base.HEAD, True)
         self.deploy.assert_called_once()

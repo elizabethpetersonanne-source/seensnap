@@ -76,7 +76,43 @@ These do not validate the provider key or customer entitlements.
   Apple sandbox tester. Keep the account ID on-device for the private
   operator prompt. For step 3, use the reviewed full source SHA above.
 
-## After the synthetic TEST passes
+## December 22 — alternative for the operator's existing complimentary account
+
+This replaces the new-account steps below for a billing-only check when the
+operator has no spare login. The same inspected billing-device archive works.
+This is an alternative first deployment from the k1-w1 tag, not a command to
+rerun on top of a previous tester rollout.
+
+1. Sign in normally. Check Settings → SeenSnap Premium for Lifetime Premium
+   or complimentary beta access with no paid subscription. Do not use a
+   paying account. Check the Apple sandbox tester separately before using
+   Restore purchases. Stop on any verification failure or an unexpected
+   subscription. An Apple sandbox account is not a SeenSnap login.
+2. Discover → own avatar → Share profile → Copy. Do not send the message.
+   Keep the link private; a profile link identifies an account but does not
+   prove ownership. The authorized operator must use their own profile only.
+3. Set SEENSNAP_RELEASE to the reviewed SHA that includes this option. Run
+   the first check before applying. Paste the copied link or entire profile
+   message **only** at the hidden prompt; never pass it as a CLI argument.
+
+   ```sh
+   python3 deploy/revenuecat_testers.py --expected-commit "$SEENSNAP_RELEASE" --member-profile
+   python3 deploy/revenuecat_testers.py --expected-commit "$SEENSNAP_RELEASE" --member-profile --apply
+   ```
+
+4. Check that the stable revision still has 100% of traffic. Reopen Premium
+   in the internal build to refresh. Only this member on the sandbox tag can
+   see offers while Free; the normal lifetime/beta grant stays in the database.
+   Only use Apple sandbox purchases. Do not exercise deletion, age locks or
+   quota tests on a real account. The database is shared.
+5. The temporary setting expires at the printed UTC deadline (24 hours from
+   deployment start, unaffected by restarts). Reopen Premium after expiry
+   and check that the original membership is shown. No additional deployment
+   is needed for expiry. Remove both BILLING_SANDBOX_MEMBER_* settings and
+   the sandbox sales switch before public release. Use a separate review
+   tester for Apple. No user account, profile link or secret belongs in Git.
+
+## Dedicated test-account path after the synthetic TEST passes
 
 1. In RevenueCat > Integrations > Webhooks use the returned billing-sandbox
    webhook URL, SeenSnap (App Store) only, sandbox only. Set Authorization to
