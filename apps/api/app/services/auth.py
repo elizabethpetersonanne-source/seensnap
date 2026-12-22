@@ -15,6 +15,7 @@ from app.core.security import create_access_token
 from app.models.user import AuthIdentity, User, UserPreferences, UserProfile
 from app.schemas.auth import SessionResponse, SessionUserResponse
 from app.services.watchlists import ensure_default_watchlists
+from app.services.eligibility import AGE_POLICY_VERSION, age_eligibility
 
 APPLE_JWKS_URL = "https://appleid.apple.com/auth/keys"
 APPLE_ISSUER = "https://appleid.apple.com"
@@ -71,8 +72,18 @@ def _slugify(value: str) -> str:
     return slug[:32] or "seensnap-user"
 
 
+def _safe_profile_name(value: str) -> str:
+    from fastapi import HTTPException
+    from app.services.content_moderation import check_text
+    try:
+        check_text(value)
+    except HTTPException:
+        return "SeenSnap member"
+    return value[:80]
+
+
 def _build_unique_username(db: Session, base_value: str) -> str:
-    base_slug = _slugify(base_value)
+    base_slug = _slugify(_safe_profile_name(base_value))
     existing = {
         row
         for row in db.scalars(
@@ -180,7 +191,7 @@ def authenticate_with_apple(db: Session, token: str, *, display_name: str | None
             db.add(user)
             db.flush()
 
-            resolved_name = display_name or (email.split("@", 1)[0])
+            resolved_name = _safe_profile_name(display_name or (email.split("@", 1)[0]))
             profile = UserProfile(
                 user_id=user.id,
                 username=_build_unique_username(db, email.split("@", 1)[0]),
@@ -203,7 +214,7 @@ def authenticate_with_apple(db: Session, token: str, *, display_name: str | None
         )
 
     if profile is None:
-        resolved_name = display_name or user.email.split("@", 1)[0]
+        resolved_name = _safe_profile_name(display_name or user.email.split("@", 1)[0])
         profile = UserProfile(
             user_id=user.id,
             username=_build_unique_username(db, user.email.split("@", 1)[0]),
@@ -225,6 +236,9 @@ def authenticate_with_apple(db: Session, token: str, *, display_name: str | None
             email=user.email,
             display_name=profile.display_name,
             avatar_url=profile.avatar_url,
+            account_status=user.status,
+            age_eligibility=age_eligibility(db, user.id),
+            age_policy_version=AGE_POLICY_VERSION,
         ),
     )
 
@@ -252,8 +266,8 @@ def authenticate_with_google(db: Session, token: str) -> SessionResponse:
             profile = UserProfile(
                 user_id=user.id,
                 username=_build_unique_username(db, identity.email.split("@", 1)[0]),
-                display_name=identity.display_name,
-                avatar_url=identity.avatar_url,
+                display_name=_safe_profile_name(identity.display_name),
+                avatar_url=None,  # Public photos require explicit upload/safety permission.
                 favorite_genres=[],
                 country_code="US",
             )
@@ -274,8 +288,8 @@ def authenticate_with_google(db: Session, token: str) -> SessionResponse:
         profile = UserProfile(
             user_id=user.id,
             username=_build_unique_username(db, identity.email.split("@", 1)[0]),
-            display_name=identity.display_name,
-            avatar_url=identity.avatar_url,
+            display_name=_safe_profile_name(identity.display_name),
+            avatar_url=None,
             favorite_genres=[],
             country_code="US",
         )
@@ -292,5 +306,8 @@ def authenticate_with_google(db: Session, token: str) -> SessionResponse:
             email=user.email,
             display_name=profile.display_name,
             avatar_url=profile.avatar_url,
+            account_status=user.status,
+            age_eligibility=age_eligibility(db, user.id),
+            age_policy_version=AGE_POLICY_VERSION,
         ),
     )

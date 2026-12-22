@@ -367,8 +367,7 @@ export default function SocialScreen() {
                 method: "POST",
                 token: sessionToken,
                 body: JSON.stringify({
-                  target_type: "post",
-                  target_id: postId,
+                  feed_event_id: postId,
                   reason: "inappropriate",
                 }),
               });
@@ -396,7 +395,7 @@ export default function SocialScreen() {
           onPress: async () => {
             try {
               await apiRequest(`/social/users/${userId}/block`, {
-                method: "POST",
+                method: "PUT",
                 token: sessionToken,
               });
               trackEvent("user_blocked", { user_id: userId });
@@ -1330,6 +1329,21 @@ function FeedCard({
                     <Text style={styles.commentMeta}>  {relativeTime(c.created_at)}</Text>
                   </Text>
                   <Text style={styles.commentBody}>{c.body}</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Report or block this commenter"
+                    style={{ minHeight: 44, justifyContent: "center" }}
+                    onPress={() => Alert.alert("Comment safety", "Choose an action for this comment.", [
+                      { text: "Cancel", style: "cancel" },
+                      { text: "Block commenter", style: "destructive", onPress: () => onBlock(c.author.user_id, c.author.display_name ?? "this person") },
+                      { text: "Report comment", onPress: async () => {
+                        try {
+                          await apiRequest("/social/reports", { method: "POST", token,
+                            body: JSON.stringify({ comment_id: c.id, reason: "inappropriate" }) });
+                          Alert.alert("Report received", "Our team will review it. For urgent concerns contact support@seensnap.com.");
+                        } catch { Alert.alert("Couldn't send report", "Please try again or contact support@seensnap.com."); }
+                      } },
+                    ])}>
+                    <Text style={styles.commentMeta}>Report or block</Text>
+                  </Pressable>
                 </View>
               </View>
             ))

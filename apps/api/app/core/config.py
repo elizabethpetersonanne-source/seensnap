@@ -1,4 +1,7 @@
+import os
 from pathlib import Path
+from time import time
+from uuid import UUID
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -21,10 +24,17 @@ class Settings(BaseSettings):
     google_oauth_client_id: str = ""
     google_oauth_ios_client_id: str = ""
     google_oauth_android_client_id: str = ""
-    # Preserve complimentary access during beta; never re-create revoked grants.
-    beta_premium_auto_grant: bool = True
-    billing_test_user_ids: str = ""  # comma-separated UUIDs; no beta/sandbox crossover
+    # Temporary compatibility for older beta builds; public launch requires True.
+    age_eligibility_enforced: bool = False
+    # Existing access is preserved by its grants. New signups default to Free;
+    # the approved lifetime cohort is a fixed, one-time migration.
+    beta_premium_auto_grant: bool = False
+    billing_test_user_ids: str = ""  # UUID allowlist; complimentary grants retained but ignored while testing
     billing_enabled: bool = False
+    billing_sandbox_sales_enabled: bool = False
+    # A temporary internal session is separate from the App Review tester list.
+    billing_sandbox_member_id: UUID | None = None
+    billing_sandbox_member_until: int = 0  # fixed Unix deadline, never renewed on startup
     revenuecat_secret_api_key: str = ""
     revenuecat_webhook_token: str = ""
     revenuecat_app_id: str = ""
@@ -34,6 +44,11 @@ class Settings(BaseSettings):
     app_auth_secret: str = "replace-me"
     app_auth_audience: str = "seensnap-mobile"
     uploads_dir: str = "uploads"
+    # Explicit opt-in after enabling Cloud Vision for the runtime identity.
+    # Empty fails closed for new public profile/team photos; existing photos
+    # and unrelated product features remain available.
+    moderation_image_provider: str = ""
+    moderation_image_project: str = ""
     share_base_url: str = "https://seensnapalpha.netlify.app"
     # Comma-separated list of origins allowed to hit the API from a browser.
     # Empty by default (native app doesn't need CORS). Set on staging/prod to
@@ -78,8 +93,11 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.cors_allowed_origins.split(",") if o.strip()]
 
     def billing_test_users(self) -> set[str]:
-        from uuid import UUID
-        return {str(UUID(value.strip())) for value in self.billing_test_user_ids.split(",") if value.strip()}
+        users = {str(UUID(value.strip())) for value in self.billing_test_user_ids.split(",") if value.strip()}
+        if (self.billing_sandbox_sales_enabled and not self.billing_enabled
+                and self.billing_sandbox_member_id and time() < self.billing_sandbox_member_until):
+            users.add(str(self.billing_sandbox_member_id))
+        return users
 
     def premium_products(self) -> set[str]:
         return {value.strip() for value in self.premium_product_ids.split(",") if value.strip()}
@@ -94,8 +112,22 @@ class Settings(BaseSettings):
 
     def validate_production_safety(self) -> None:
         """Raise on startup if production environment has unsafe credentials."""
-        self.billing_test_users()  # fail on malformed cohort IDs at startup
-        if self.billing_enabled and not all([self.revenuecat_secret_api_key,
+        testers = self.billing_test_users()  # fail on malformed cohort IDs at startup
+        sandbox_revision = os.getenv("K_REVISION", "").startswith("seensnap-api-staging-billing-sandbox-")
+        if self.billing_enabled and (sandbox_revision or self.billing_sandbox_sales_enabled):
+            raise RuntimeError("Public purchases must stay disabled during sandbox testing.")
+        member = self.billing_sandbox_member_id
+        if member is not None or self.billing_sandbox_member_until:
+            if not (sandbox_revision and self.billing_sandbox_sales_enabled and not self.billing_test_user_ids
+                    and member is not None and member.int and 0 < self.billing_sandbox_member_until <= time() + 86400):
+                raise RuntimeError("Temporary testing requires one member and a bounded sandbox-only deadline.")
+        # Expiry disables the override on the next read, not the service on its next cold start.
+        if self.billing_sandbox_sales_enabled and not (sandbox_revision and (testers or member)):
+            raise RuntimeError("Sandbox offers require a tagged billing sandbox revision and explicit testers.")
+        selling = self.billing_enabled or self.billing_sandbox_sales_enabled
+        if selling and self.beta_premium_auto_grant:
+            raise RuntimeError("Disable BETA_PREMIUM_AUTO_GRANT before enabling purchases.")
+        if selling and not all([self.revenuecat_secret_api_key,
             self.revenuecat_webhook_token, self.revenuecat_app_id, self.premium_products()]):
             raise RuntimeError("Billing is enabled but its server verification configuration is incomplete.")
         if self.is_production and self.app_auth_secret in _UNSAFE_SECRETS:

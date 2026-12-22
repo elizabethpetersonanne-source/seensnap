@@ -96,3 +96,6 @@ api_router.include_router(title_compatibility.router, prefix="/me/title-compatib
 
 from app.api.routes import discovery_resume
 api_router.include_router(discovery_resume.router, prefix="/me/discovery-resume", tags=["discovery"])
+
+from app.api.routes import ai_consent
+api_router.include_router(ai_consent.router, prefix="/me/concierge/consent", tags=["privacy"])

@@ -21,7 +21,7 @@ class EntitlementGrant(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    # "beta" | "purchase" | "earned" | "promo" | "legacy"
+    # "beta" | "founder_lifetime" | "purchase" | "earned" | "promo" | "legacy"
     source: Mapped[str] = mapped_column(String(32))
     # "premium" | "free" (free grants exist for test fixtures / explicit downgrades)
     tier: Mapped[str] = mapped_column(String(16), default="premium")
@@ -34,6 +34,15 @@ class EntitlementGrant(Base):
     payload: Mapped[dict] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BillingSyncState(Base):
+    """Monotonic snapshot application without holding DB slots during HTTP."""
+    __tablename__ = "billing_sync_states"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    snapshot_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class ConciergeAllowanceEntry(Base):

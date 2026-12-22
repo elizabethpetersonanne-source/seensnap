@@ -1,22 +1,11 @@
 import { AppHeader } from "@/components/headers/app-header";
 /**
- * Oct-18 UI/UX rebuild: SceneDNA detail page.
- *
- * Spec image 7. Three tabs:
- *   - Overview        (free)
- *   - Deep Dive       (premium gate)
- *   - Evolution       (premium gate)
- *
- * Overview surfaces the identity headline, personality signals with
- * %match, and a short "Unlock Deeper Insights" CTA that opens the
- * paywall sheet. Deep Dive / Evolution are locked for Free users with
- * a static "Available on Premium" state — no fake blurred content.
- *
- * Data: GET /me/scene-dna (existing endpoint).
- * Entitlement: GET /me/entitlement.
+ * Core SceneDNA is included on every plan. Show the actual identity,
+ * signals and recent activity returned by GET /me/scene-dna. Future
+ * advanced Premium insights are not advertised or represented as locks.
  */
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
@@ -32,8 +21,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, fonts, radii, spacing } from "@/constants/theme";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { useEntitlement } from "@/lib/entitlement";
-import { PremiumPaywallSheet } from "@/components/premium-paywall-sheet";
 
 
 type SceneDnaIdentity = {
@@ -73,47 +60,43 @@ type SceneDnaResponse = {
 };
 
 
-type TabKey = "overview" | "deep_dive" | "evolution";
+type TabKey = "overview" | "signals" | "recent_changes";
 
-const TABS: { key: TabKey; label: string; premium: boolean }[] = [
-  { key: "overview", label: "OVERVIEW", premium: false },
-  { key: "deep_dive", label: "DEEP DIVE", premium: true },
-  { key: "evolution", label: "EVOLUTION", premium: true },
+const TABS: { key: TabKey; label: string }[] = [
+  { key: "overview", label: "OVERVIEW" },
+  { key: "signals", label: "SIGNALS" },
+  { key: "recent_changes", label: "RECENT CHANGES" },
 ];
 
 
 export default function SceneDnaScreen() {
   const { sessionToken } = useAuth();
-  const router = useRouter();
-  const entitlement = useEntitlement(sessionToken);
-  const isPremium = entitlement?.tier === "premium";
 
-  const [data, setData] = useState<SceneDnaResponse | null>(null);
+  const [snapshot, setSnapshot] = useState<{ token: string; data: SceneDnaResponse } | null>(null);
+  // A different account must never render the previous account's snapshot,
+  // including the render before the focus effect has cleaned up its request.
+  const data = snapshot?.token === sessionToken ? snapshot.data : null;
   const [loading, setLoading] = useState(true);
   const [error,setError]=useState<string|null>(null);
   const [retry,setRetry]=useState(0);
   const [tab, setTab] = useState<TabKey>("overview");
-  const [showPaywall, setShowPaywall] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      if (!sessionToken) return;
+      if (!sessionToken) {
+        setSnapshot(null); setLoading(false); setError(null);
+        return;
+      }
+      setSnapshot(previous => previous?.token === sessionToken ? previous : null);
       setLoading(true); setError(null);
       apiRequest<SceneDnaResponse>("/me/scene-dna", { token: sessionToken })
-        .then((res) => { if (!cancelled) setData(res); })
+        .then((res) => { if (!cancelled) setSnapshot({ token: sessionToken, data: res }); })
         .catch(() => { if (!cancelled) setError("Couldn’t load your SceneDNA. Your taste history is still saved."); })
         .finally(() => { if (!cancelled) setLoading(false); });
       return () => { cancelled = true; };
     }, [sessionToken,retry]),
   );
-
-  const canView = (t: TabKey): boolean => {
-    const meta = TABS.find((x) => x.key === t);
-    if (!meta) return false;
-    if (!meta.premium) return true;
-    return isPremium;
-  };
 
   return (
     <SafeAreaView style={styles.root}>
@@ -122,22 +105,15 @@ export default function SceneDnaScreen() {
       <View style={styles.tabsRow}>
         {TABS.map((t) => {
           const active = tab === t.key;
-          const locked = t.premium && !isPremium;
           return (
             <Pressable
               key={t.key}
               accessibilityRole="tab" accessibilityLabel={t.label} accessibilityState={{selected:active}}
-              onPress={() => {
-                if (locked) {
-                  setShowPaywall(true);
-                  return;
-                }
-                setTab(t.key);
-              }}
+              onPress={() => setTab(t.key)}
               style={styles.tabBtn}
             >
               <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
-                {locked ? "🔒 " : ""}{t.label}
+                {t.label}
               </Text>
               {active ? <View style={styles.tabUnderline} /> : null}
             </Pressable>
@@ -153,36 +129,21 @@ export default function SceneDnaScreen() {
         <ColdStartView coldStart={data?.cold_start ?? null} />
       ) : (
         <ScrollView contentContainerStyle={styles.body}>
-          {!canView(tab) ? (
-            <PremiumLockedView onUnlock={() => setShowPaywall(true)} />
-          ) : tab === "overview" ? (
-            <OverviewTab data={data} isPremium={isPremium} onUnlock={() => setShowPaywall(true)} />
-          ) : tab === "deep_dive" ? (
-            <DeepDiveTab data={data} />
+          {tab === "overview" ? (
+            <OverviewTab data={data} />
+          ) : tab === "signals" ? (
+            <SignalsTab data={data} />
           ) : (
-            <EvolutionTab data={data} />
+            <RecentChangesTab data={data} />
           )}
         </ScrollView>
       )}
-
-      <PremiumPaywallSheet
-        visible={showPaywall}
-        onClose={() => setShowPaywall(false)}
-      />
     </SafeAreaView>
   );
 }
 
 
-function OverviewTab({
-  data,
-  isPremium,
-  onUnlock,
-}: {
-  data: SceneDnaResponse;
-  isPremium: boolean;
-  onUnlock: () => void;
-}) {
+function OverviewTab({ data }: { data: SceneDnaResponse }) {
   return (
     <>
       {data.identity ? (
@@ -228,29 +189,15 @@ function OverviewTab({
         </View>
       ) : null}
 
-      {!isPremium ? (
-        <Pressable style={styles.unlockCard} onPress={onUnlock}>
-          <Ionicons name="lock-closed" size={16} color={colors.accent} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.unlockTitle}>Unlock Deeper Insights</Text>
-            <Text style={styles.unlockBody}>
-              See your full SceneDNA, hidden patterns, evolving taste and personalized collections.
-            </Text>
-          </View>
-          <View style={styles.unlockCta}>
-            <Text style={styles.unlockCtaLabel}>GET SEENSNAP PREMIUM</Text>
-          </View>
-        </Pressable>
-      ) : null}
     </>
   );
 }
 
 
-function DeepDiveTab({ data }: { data: SceneDnaResponse }) {
+function SignalsTab({ data }: { data: SceneDnaResponse }) {
   return (
     <>
-      <Text style={styles.sectionLabel}>FULL SIGNAL SET</Text>
+      <Text style={styles.sectionLabel}>YOUR SIGNALS</Text>
       {data.signals.map((signal, idx) => {
         const match = signalEvidenceLabel(signal);
         return (
@@ -268,13 +215,13 @@ function DeepDiveTab({ data }: { data: SceneDnaResponse }) {
 }
 
 
-function EvolutionTab({ data }: { data: SceneDnaResponse }) {
+function RecentChangesTab({ data }: { data: SceneDnaResponse }) {
   if (data.movement.length === 0) {
-    return <Text style={styles.empty}>Not enough movement to chart yet.</Text>;
+    return <Text style={styles.empty}>No recent changes to show yet.</Text>;
   }
   return (
     <>
-      <Text style={styles.sectionLabel}>HOW YOUR TASTE IS MOVING</Text>
+      <Text style={styles.sectionLabel}>CHANGES IN YOUR RECENT ACTIVITY</Text>
       {data.movement.map((m, idx) => (
         <View key={idx} style={styles.movementRow}>
           <Ionicons
@@ -289,24 +236,6 @@ function EvolutionTab({ data }: { data: SceneDnaResponse }) {
         </View>
       ))}
     </>
-  );
-}
-
-
-function PremiumLockedView({ onUnlock }: { onUnlock: () => void }) {
-  return (
-    <View style={styles.lockedWrap}>
-      <View style={styles.lockedBadge}>
-        <Ionicons name="lock-closed" size={28} color={colors.accent} />
-      </View>
-      <Text style={styles.lockedTitle}>Available on SeenSnap Premium</Text>
-      <Text style={styles.lockedBody}>
-        Unlock the full picture of your taste — hidden patterns, evolving signals, and more.
-      </Text>
-      <Pressable style={styles.lockedCta} onPress={onUnlock}>
-        <Text style={styles.lockedCtaLabel}>UNLOCK PREMIUM</Text>
-      </Pressable>
-    </View>
   );
 }
 
@@ -370,6 +299,8 @@ const styles = StyleSheet.create({
     borderBottomColor: "rgba(255,255,255,0.08)",
   },
   tabBtn: {
+    minHeight: 48,
+    justifyContent: "center",
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
     alignItems: "center",
@@ -506,41 +437,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     letterSpacing: 0.3,
   },
-  unlockCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    padding: spacing.md,
-    marginTop: spacing.lg,
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,230,0,0.4)",
-  },
-  unlockTitle: {
-    fontFamily: fonts.serifBold,
-    color: colors.ink,
-    fontSize: 15,
-  },
-  unlockBody: {
-    marginTop: 4,
-    fontFamily: fonts.sans,
-    color: colors.muted,
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  unlockCta: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radii.sm,
-    backgroundColor: colors.accent,
-  },
-  unlockCtaLabel: {
-    fontFamily: fonts.monoSemiBold,
-    color: "#0b0f17",
-    fontSize: 9,
-    letterSpacing: 0.6,
-  },
   deepRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -583,48 +479,6 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 12,
     lineHeight: 16,
-  },
-  lockedWrap: {
-    alignItems: "center",
-    paddingVertical: 48,
-    gap: 12,
-  },
-  lockedBadge: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,230,0,0.4)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  lockedTitle: {
-    fontFamily: fonts.serifBold,
-    color: colors.ink,
-    fontSize: 20,
-    marginTop: 8,
-  },
-  lockedBody: {
-    fontFamily: fonts.sans,
-    color: colors.muted,
-    fontSize: 13,
-    lineHeight: 18,
-    textAlign: "center",
-    maxWidth: 280,
-  },
-  lockedCta: {
-    marginTop: 10,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 12,
-    borderRadius: 999,
-    backgroundColor: colors.accent,
-  },
-  lockedCtaLabel: {
-    fontFamily: fonts.sansSemiBold,
-    color: "#0b0f17",
-    fontSize: 12,
-    letterSpacing: 0.6,
   },
   coldStart: {
     padding: spacing.lg,

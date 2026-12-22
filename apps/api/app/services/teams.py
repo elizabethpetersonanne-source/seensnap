@@ -95,6 +95,10 @@ def list_team_member_profiles(db: Session, team_id: UUID) -> dict[UUID, UserProf
 
 
 def create_team(db: Session, current_user: User, payload: TeamCreateRequest) -> Team:
+    from app.services.content_moderation import check_text
+    check_text(payload.name, payload.description, payload.icon)
+    if payload.cover_image:
+        raise HTTPException(400, detail="Create your team, then use Upload Photo to check and add its picture.")
     clean_name = payload.name.strip()
     if len(clean_name) < 3:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Team name must be at least 3 characters")
@@ -469,6 +473,10 @@ def update_team(
     team: Team,
     payload: TeamUpdateRequest,
 ) -> Team:
+    from app.services.content_moderation import check_text
+    check_text(payload.name, payload.description, payload.icon)
+    if payload.cover_image and payload.cover_image.strip() != team.cover_image:
+        raise HTTPException(400, detail="Use Upload Photo to check and change the team picture.")
     if payload.name is not None:
         clean_name = payload.name.strip()
         if len(clean_name) < 3:
@@ -569,6 +577,8 @@ def create_team_feed_post(
     content_title_id: UUID | None,
     rating: float | None,
 ) -> TeamActivity:
+    from app.services.content_moderation import check_text
+    check_text(text)
     clean_text = (text or "").strip()
     if not clean_text and content_title_id is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Post text or title is required")

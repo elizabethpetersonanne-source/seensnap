@@ -17,10 +17,15 @@ router = APIRouter()
 @router.get("/config")
 def configuration(current_user: CurrentUser, db: DbSession) -> dict:
     ent = resolve_entitlement(db, current_user.id)
-    return {"available": billing_ready(), "purchases_enabled": settings.billing_enabled,
-            "purchase_allowed": billing_ready() and settings.billing_enabled and ent.tier == "free",
-            "product_ids": sorted(settings.premium_products()) if billing_ready() else [],
-            "sandbox_tester": str(current_user.id) in settings.billing_test_users()}
+    ready = billing_ready()
+    tester = str(current_user.id) in settings.billing_test_users()
+    # The client re-evaluates Free eligibility after restore, so scope the
+    # sales flag itself to the authenticated account, not just the initial CTA.
+    enabled = ready and (tester if settings.billing_sandbox_sales_enabled else settings.billing_enabled)
+    return {"available": ready, "purchases_enabled": enabled,
+            "purchase_allowed": enabled and ent.tier == "free",
+            "product_ids": sorted(settings.premium_products()) if enabled else [],
+            "sandbox_tester": tester}
 
 
 @router.post("/sync", response_model=EntitlementResponse)

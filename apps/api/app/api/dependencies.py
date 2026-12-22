@@ -11,6 +11,7 @@ from app.core.security import decode_access_token
 from app.db.session import SessionLocal
 from app.models.user import User
 from app.services.demo import DEMO_TOKEN, ensure_demo_user
+from app.services.eligibility import require_adult
 
 
 def get_db() -> Generator:
@@ -24,7 +25,7 @@ def get_db() -> Generator:
 DbSession = Annotated[Session, Depends(get_db)]
 
 
-def get_current_user(
+def get_authenticated_user(
     db: DbSession,
     authorization: Annotated[str | None, Header()] = None,
 ) -> User:
@@ -46,6 +47,23 @@ def get_current_user(
     return user
 
 
+AuthenticatedUser = Annotated[User, Depends(get_authenticated_user)]
+
+
+def require_active_user(user: User) -> None:
+    if user.status != "active":
+        raise HTTPException(status_code=403, detail={
+            "error": "account_restricted",
+            "message": "Your account is unavailable. Please contact support@seensnap.com.",
+        })
+
+
+def get_current_user(current_user: AuthenticatedUser, db: DbSession) -> User:
+    require_active_user(current_user)
+    require_adult(db, current_user.id)
+    return current_user
+
+
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
@@ -59,12 +77,19 @@ def get_optional_current_user(
         return None
     token = authorization.removeprefix("Bearer ").strip()
     if token == DEMO_TOKEN and settings.dev_auth_enabled:
-        return ensure_demo_user(db)
+        user = ensure_demo_user(db)
+        require_active_user(user)
+        require_adult(db, user.id)
+        return user
     try:
         payload = decode_access_token(token)
     except jwt.InvalidTokenError:
         return None
-    return db.scalar(select(User).where(User.id == payload.sub))
+    user = db.scalar(select(User).where(User.id == payload.sub))
+    if user is not None:
+        require_active_user(user)
+        require_adult(db, user.id)
+    return user
 
 
 OptionalCurrentUser = Annotated[User | None, Depends(get_optional_current_user)]

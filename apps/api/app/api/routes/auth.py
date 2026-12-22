@@ -3,7 +3,7 @@ from sqlalchemy import func, select
 
 from sqlalchemy import delete, or_, update
 
-from app.api.dependencies import CurrentUser, DbSession
+from app.api.dependencies import AuthenticatedUser, DbSession, require_active_user
 from app.core.config import settings
 from app.core.security import create_access_token
 from app.db.session import SessionLocal
@@ -36,9 +36,12 @@ from app.models.social import (
     WatchlistItem,
 )
 from app.models.analytics import AnalyticsEvent
+from app.models.eligibility import AccountEligibility
+from app.models.ai_consent import ConciergeConsent
+from app.services.eligibility import AGE_POLICY_VERSION, age_eligibility, attest_age
 from app.models.taste import CompatibilityScore, TeamAnalyticsSnapshot, RecommendationSignal, SwipeRecord, UserTasteProfile, WrappedStat
 from app.models.user import AuthIdentity, Device, User, UserPreferences, UserProfile
-from app.schemas.auth import AppleAuthRequest, DeleteAccountRequest, DevAuthRequest, GoogleAuthRequest, SessionResponse, SessionUserResponse
+from app.schemas.auth import AgeEligibilityRequest, AppleAuthRequest, DeleteAccountRequest, DevAuthRequest, GoogleAuthRequest, SessionResponse, SessionUserResponse
 from app.services.auth import (
     AppleAuthError,
     GoogleAuthError,
@@ -52,7 +55,7 @@ router = APIRouter()
 
 
 @router.get("/me", response_model=SessionUserResponse, status_code=status.HTTP_200_OK)
-def get_session_user(current_user: CurrentUser, db: DbSession) -> SessionUserResponse:
+def get_session_user(current_user: AuthenticatedUser, db: DbSession) -> SessionUserResponse:
     ensure_default_watchlists(db, current_user.id)
     profile = db.scalar(select(UserProfile).where(UserProfile.user_id == current_user.id))
     return SessionUserResponse(
@@ -60,7 +63,17 @@ def get_session_user(current_user: CurrentUser, db: DbSession) -> SessionUserRes
         email=current_user.email,
         display_name=profile.display_name if profile and profile.display_name else current_user.email.split("@", 1)[0],
         avatar_url=profile.avatar_url if profile else None,
+        account_status=current_user.status,
+        age_eligibility=age_eligibility(db, current_user.id),
+        age_policy_version=AGE_POLICY_VERSION,
     )
+
+
+@router.post("/eligibility", response_model=SessionUserResponse)
+def confirm_eligibility(current_user: AuthenticatedUser, db: DbSession, payload: AgeEligibilityRequest) -> SessionUserResponse:
+    require_active_user(current_user)
+    attest_age(db, current_user.id, over_18=payload.over_18, policy_version=payload.policy_version)
+    return get_session_user(current_user, db)
 
 
 @router.post("/google", response_model=SessionResponse, status_code=status.HTTP_200_OK)
@@ -88,13 +101,13 @@ def apple_auth(request: Request, payload: AppleAuthRequest) -> SessionResponse:
 
 
 @router.get("/deletion-requirements")
-def deletion_requirements(current_user: CurrentUser, db: DbSession) -> dict:
+def deletion_requirements(current_user: AuthenticatedUser, db: DbSession) -> dict:
     from app.services.apple_revocation import requires_apple_reauthorization
     return {"apple_reauthorization_required": requires_apple_reauthorization(db, current_user.id)}
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
-def delete_account(current_user: CurrentUser, db: DbSession, payload: DeleteAccountRequest | None = None) -> None:
+def delete_account(current_user: AuthenticatedUser, db: DbSession, payload: DeleteAccountRequest | None = None) -> None:
     uid = current_user.id
     from app.services.apple_revocation import revoke_apple_for_deletion
     from app.services.billing import delete_billing_customer
@@ -230,6 +243,8 @@ def delete_account(current_user: CurrentUser, db: DbSession, payload: DeleteAcco
     db.execute(delete(UserPreferences).where(UserPreferences.user_id == uid))
     db.execute(delete(AuthIdentity).where(AuthIdentity.user_id == uid))
     db.execute(delete(UserProfile).where(UserProfile.user_id == uid))
+    db.execute(delete(ConciergeConsent).where(ConciergeConsent.user_id == uid))
+    db.execute(delete(AccountEligibility).where(AccountEligibility.user_id == uid))
     db.execute(delete(User).where(User.id == uid))
     db.commit()
 
@@ -289,6 +304,9 @@ def dev_auth(request: Request, payload: DevAuthRequest) -> SessionResponse:
                 email=user.email,
                 display_name=profile.display_name,
                 avatar_url=profile.avatar_url,
+                account_status=user.status,
+                age_eligibility=age_eligibility(db, user.id),
+                age_policy_version=AGE_POLICY_VERSION,
             ),
         )
     finally:

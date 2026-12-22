@@ -1,3 +1,4 @@
+from test_ai_consent import grant_concierge
 from datetime import date, datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path
@@ -105,9 +106,11 @@ def test_both_sides_taste_versions_invalidate_pair_cache(db, monkeypatch):
     assert compatibility.to_compatibility_response(records[users[1].id], users[0].id, users[1].id).compatibility is None
 
 
-def test_premium_still_has_operational_concurrency_protection(db):
+def test_premium_still_has_operational_concurrency_protection(db, monkeypatch):
     from app.services.concierge_requests import claim
     from app.services.entitlements import grant_beta_premium
+    from app.core.config import settings
+    monkeypatch.setattr(settings, 'beta_premium_auto_grant', True)  # legacy beta behavior
     from app.api.routes.concierge import ConciergeDecisionRequest
     user = person(db); grant_beta_premium(db, user.id); db.commit()
     request = ConciergeDecisionRequest(intent='A comedy', idempotency_key='same-search-key')
@@ -246,6 +249,7 @@ def test_cached_refinement_rechecks_deleted_list_access(db, monkeypatch):
     db.add(collection); db.commit()
     constraints = ConciergeConstraints(collection_scope="named_list", collection_list_id=str(collection.id))
     monkeypatch.setattr(routes, "resolve_concierge_decision", lambda *a, **k: ConciergeDecision(None, constraints, "", [movie.id], "partial"))
+    grant_concierge(db, user.id)
     initial = routes.post_concierge_decision(routes.ConciergeDecisionRequest(intent="From this list", collection_list_id=collection.id, idempotency_key="list-initial-test"), user, db)
     payload = routes.ConciergeRefineRequest(kind="shorter", expected_version=1, idempotency_key="list-refine-test")
     routes.post_concierge_refinement(initial.decision_id, payload, user, db)

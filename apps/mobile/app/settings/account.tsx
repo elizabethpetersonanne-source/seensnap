@@ -102,13 +102,17 @@ export default function AccountSettingsScreen() {
           <View style={styles.row}>
             <Ionicons name="trophy-outline" size={18} color={colors.accent} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.rowTitle}>{!entitlement?.verified ? "Checking membership" : entitlement.tier === "premium" ? "SeenSnap Premium" : "Free Plan"}</Text>
+              <Text style={styles.rowTitle}>{!entitlement?.verified ? "Checking membership" : entitlement.is_lifetime ? "Lifetime Premium" : entitlement.tier === "premium" ? "SeenSnap Premium" : "Free Plan"}</Text>
               <Text style={styles.rowSub}>
-                {entitlement?.is_beta
-                  ? "Granted during beta — no billing yet."
+                {!entitlement?.verified
+                  ? "Open membership to check your current access."
+                  : entitlement.is_lifetime
+                  ? "Included for your existing-member account. No renewal or payment required."
+                  : entitlement.is_beta
+                  ? "Complimentary beta access. No paid subscription created."
                   : entitlement?.tier === "premium"
                   ? "Thanks for supporting SeenSnap."
-                  : "Upgrade for the full SceneDNA."}
+                  : "Three successful Concierge searches each month. SceneDNA and personalized recommendations stay included."}
               </Text>
             </View>
             <Pressable accessibilityRole="button" style={[styles.upgradeBtn, { minHeight: 44, justifyContent: "center" }]} onPress={() => router.push("/settings/premium")}>

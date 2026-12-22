@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SeenSnap — App Store screenshot studio</title>
+<style>
+@font-face{font-family:Instrument;src:url('fonts/InstrumentSans-Regular.ttf');font-weight:400}
+@font-face{font-family:Instrument;src:url('fonts/InstrumentSans-Bold.ttf');font-weight:700}
+*{box-sizing:border-box}body{margin:0;background:#080b0e;color:#f6f6f2;font-family:Instrument,system-ui,sans-serif}header,main{max-width:1480px;margin:auto;padding:32px}header{border-bottom:1px solid #ffffff24}h1{font-size:32px;margin:0 0 12px}p{color:#b8bec3;max-width:980px;line-height:1.5}.controls{display:flex;flex-wrap:wrap;align-items:center;gap:16px}button,select,.upload{font:inherit;border:1px solid #ffe60070;color:#f6f6f2;background:#141b20;padding:12px 16px;border-radius:6px;cursor:pointer}button:disabled{opacity:.4;cursor:not-allowed}button:focus-visible,select:focus-visible,.upload:focus-within{outline:2px solid #ffe600;outline-offset:3px}.confirm{display:flex;gap:10px;max-width:640px;color:#b8bec3;font-size:14px}input[type=checkbox]{width:20px;height:20px;flex:none}#gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:28px}article{min-width:0}article h2{font-size:18px;font-weight:400}canvas{width:100%;height:auto;display:block;border:1px solid #ffffff20;background:#080b0e}article footer{display:grid;gap:10px;margin-top:14px}.upload{display:block;text-align:center}.upload input{display:block;width:100%;margin-top:8px;font-size:12px}.status{font-size:13px;color:#b8bec3;min-height:40px;overflow-wrap:anywhere}.warning{color:#ffe600}.notice{font-size:13px}a{color:#ffe600}#global-status{min-height:24px} @media(max-width:600px){header,main{padding:22px}h1{font-size:26px}#gallery{grid-template-columns:1fr}}
+</style>
+<header>
+  <h1>SeenSnap screenshot studio</h1>
+  <p>Six brand-aligned frames, ready for <strong>real native captures</strong>. Blank slots are drafts, never fake app UI. Images you choose remain in this browser; nothing is uploaded. This tool prepares artwork, not App Store submission or approval.</p>
+  <div class="controls">
+    <label>Device <select id="device"><option value="iphone">iPhone · 1206 × 2622</option><option value="ipad">iPad · 2064 × 2752</option></select></label>
+    <label class="confirm"><input id="approved" type="checkbox"><span>I checked these captures against the intended release, their visible content and marketing rights. The app screens are genuine and no defects or unavailable features are being concealed.</span></label>
+  </div>
+  <p class="notice">Run a local server from this unzipped folder: <code>python3 -m http.server 8765 --bind 127.0.0.1</code>, then open <code>http://localhost:8765/composition.html</code>. Instrument Sans and its license are included. Exports stay disabled until fonts, brand assets and real captures are ready.</p>
+  <p id="global-status" role="status" aria-live="polite">Loading local assets…</p>
+</header>
+<main><div id="gallery"></div><p class="notice">Exports are opaque RGB PNGs with exact canvas dimensions. Review every final file before uploading. Native captures and artwork remain separate. <a href="APP_STORE_ASSETS.md">Read the capture and rights checklist</a>.</p></main>
+<script>
+'use strict';
+const slides = [
+  ['discover','Your next\ngreat watch.','Explore films and series worth a closer look.','Discover · real browsing screen'],
+  ['swipe','A better way to find\nyour next watch.','Browse picks. Save what catches your eye.','Swipe · title and personal reason'],
+  ['concierge','Start with\nyour mood.','Tell Concierge what you’re in the mood to watch.','Concierge · genuine starting screen'],
+  ['scenedna','Your taste.\nYour SceneDNA.','See the signals behind your recommendations.','SceneDNA · real overview and evidence'],
+  ['picks','Keep the good\nones close.','Save, rate and organize films and series.','My Picks · saved titles or rankings'],
+  ['teams','Find your next\nwatch together.','Share picks with your Watch Teams.','Watch Team · authorized test content'],
+];
+const profiles = { iphone:{w:1206,h:2622,sizes:[[1179,2556],[1206,2622]]}, ipad:{w:2064,h:2752,sizes:[[2064,2752],[2048,2732]]} };
+const captures = {iphone:[],ipad:[]};
+const gallery = document.querySelector('#gallery'), device = document.querySelector('#device'), approved = document.querySelector('#approved'), globalStatus = document.querySelector('#global-status');
+const cards = [], assets = {}; let assetsReady=false, busy=false;
+function imageFrom(url){return new Promise((resolve,reject)=>{const image=new Image();image.onload=()=>resolve(image);image.onerror=()=>reject(new Error('Could not load '+url));image.src=url;});}
+function message(text,error=false){globalStatus.textContent=text;globalStatus.className=error?'warning':'';}
+function wrap(ctx,text,x,y,max,line){let words=text.split(' '),buffer='';for(const word of words){const next=buffer?buffer+' '+word:word;if(buffer&&ctx.measureText(next).width>max){ctx.fillText(buffer,x,y);y+=line;buffer=word;}else buffer=next;}if(buffer)ctx.fillText(buffer,x,y);return y+line;}
+function rounded(ctx,x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
+function draw(canvas,index,draft=true){
+ const kind=device.value,{w,h}=profiles[kind],isPad=kind==='ipad',s=isPad?1:w/1206,slide=slides[index],capture=captures[kind][index];
+ canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d',{alpha:false});ctx.fillStyle='#080B0E';ctx.fillRect(0,0,w,h);
+ if(assets.background){const scale=Math.max(w/assets.background.width,h/assets.background.height);ctx.globalAlpha=.26;ctx.drawImage(assets.background,(w-assets.background.width*scale)/2,(h-assets.background.height*scale)/2,assets.background.width*scale,assets.background.height*scale);ctx.globalAlpha=1;}
+ const shade=ctx.createLinearGradient(0,0,w,h);shade.addColorStop(0,'rgba(8,11,14,.1)');shade.addColorStop(1,'rgba(8,11,14,.92)');ctx.fillStyle=shade;ctx.fillRect(0,0,w,h);
+ // Tablet headers use native-pixel metrics rather than scaling the phone's
+ // vertical spacing by 1.71. A full iPad capture occupies about 62–63% of
+ // the canvas; the first frame places its large mark beside the headline.
+ const margin=(isPad?132:82)*s,logoW=(isPad?(index===0?240:96):(index===0?190:88))*s,logoH=logoW*704/768;
+ if(assets.logo)ctx.drawImage(assets.logo,margin,48*s,logoW,logoH);
+ const brandX=margin+(isPad?(index===0?280:120):(index===0?215:110))*s;
+ ctx.fillStyle='#FFE600';ctx.font=`700 ${25*s}px Instrument`;ctx.fillText('SEENSNAP',brandX,105*s);
+ ctx.textAlign='right';ctx.fillStyle='#B8BEC3';ctx.font=`400 ${22*s}px Instrument`;ctx.fillText(String(index+1).padStart(2,'0')+' / 06',w-margin,105*s);ctx.textAlign='left';
+ const top=isPad?(index===0?220:240):(index===0?330:270),headlineX=isPad&&index===0?brandX:margin;
+ ctx.fillStyle='#F6F6F2';ctx.font=`700 ${(isPad?94:88)*s}px Instrument`;
+ slide[1].split('\n').forEach((line,row)=>ctx.fillText(line,headlineX,(top+row*(isPad?106:100))*s));
+ const subtitleY=isPad?(index===0?414:434):top+200;
+ ctx.fillStyle='#B8BEC3';ctx.font=`400 ${(isPad?42:31)*s}px Instrument`;const subtitleBottom=wrap(ctx,slide[2],margin,subtitleY*s,w-2*margin,(isPad?52:41)*s);
+ const footSpace=68*s;
+ const availableY=subtitleBottom+(isPad?32:34)*s,availableH=h-availableY-footSpace,availableW=w-2*margin;
+ const ratio=capture?capture.image.width/capture.image.height:profiles[kind].sizes[0][0]/profiles[kind].sizes[0][1];
+ const cw=Math.min(availableW,availableH*ratio),ch=cw/ratio,x=(w-cw)/2,y=availableY+(availableH-ch)/2;
+ ctx.save();ctx.shadowColor='rgba(0,0,0,.75)';ctx.shadowBlur=50*s;ctx.shadowOffsetY=20*s;ctx.fillStyle='#0E1317';rounded(ctx,x-4*s,y-4*s,cw+8*s,ch+8*s,26*s);ctx.fill();ctx.restore();
+ if(capture){ctx.drawImage(capture.image,x,y,cw,ch);}else{
+   ctx.strokeStyle='#FFE60070';ctx.lineWidth=2*s;ctx.setLineDash([12*s,10*s]);ctx.strokeRect(x,y,cw,ch);ctx.setLineDash([]);
+   ctx.fillStyle='#FFE600';ctx.textAlign='center';ctx.font=`700 ${30*s}px Instrument`;ctx.fillText('REAL NATIVE CAPTURE',w/2,y+ch*.45);ctx.font=`400 ${23*s}px Instrument`;wrap(ctx,slide[3],w/2,y+ch*.50,cw-50*s,32*s);ctx.fillStyle='#B8BEC3';ctx.fillText('Select your release screenshot below',w/2,y+ch*.60);ctx.textAlign='left';
+ }
+ if(draft){ctx.save();ctx.translate(w/2,h*.63);ctx.rotate(-.18);ctx.fillStyle='rgba(8,11,14,.82)';ctx.fillRect(-w*.38,-35*s,w*.76,70*s);ctx.textAlign='center';ctx.fillStyle='#FFE600';ctx.font=`700 ${28*s}px Instrument`;ctx.fillText('DRAFT · NATIVE CAPTURE REVIEW REQUIRED',0,10*s);ctx.restore();}
+}
+function refresh(){cards.forEach((card,i)=>{draw(card.canvas,i);card.button.disabled=busy||!assetsReady||!approved.checked||!captures[device.value][i];const c=captures[device.value][i];card.status.textContent=c?`${c.name} · ${c.image.width} × ${c.image.height}`:'Waiting for actual native screenshot.';card.input.value='';});}
+async function selectFile(event,index){
+ const file=event.target.files[0];if(!file)return;const kind=device.value;
+ try{if(!['image/png','image/jpeg'].includes(file.type))throw new Error('Choose an original PNG or JPEG screenshot.');if(file.size>40*1024*1024)throw new Error('Use a screenshot smaller than 40 MB.');const url=URL.createObjectURL(file);let image;try{image=await imageFrom(url);}finally{URL.revokeObjectURL(url);}if(!profiles[kind].sizes.some(([w,h])=>image.width===w&&image.height===h))throw new Error(`This ${kind} slot requires a portrait capture at ${profiles[kind].sizes.map(x=>x.join(' × ')).join(' or ')}. Do not stretch or rename another device capture.`);captures[kind][index]={image,name:file.name};approved.checked=false;refresh();message('Capture loaded locally. Review its authenticity, rights and release match before enabling exports.');}catch(error){cards[index].status.textContent=error.message;message(error.message,true);}
+}
+// Encode RGB PNG explicitly: Canvas PNG implementations can otherwise retain an
+// alpha channel even when every pixel is opaque. No image or metadata is uploaded.
+function crc32(bytes){let crc=0xffffffff;for(const value of bytes){crc^=value;for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}return(crc^0xffffffff)>>>0;}
+function chunk(type,data){const tag=new TextEncoder().encode(type),out=new Uint8Array(data.length+12),view=new DataView(out.buffer);view.setUint32(0,data.length);out.set(tag,4);out.set(data,8);view.setUint32(data.length+8,crc32(out.subarray(4,data.length+8)));return out;}
+async function rgbPng(canvas){
+ if(typeof CompressionStream==='undefined')throw new Error('Use an up-to-date browser with CompressionStream support.');
+ const {width:w,height:h}=canvas,rgba=canvas.getContext('2d').getImageData(0,0,w,h).data,rows=new Uint8Array(h*(w*3+1));let dest=0,src=0;for(let y=0;y<h;y++){rows[dest++]=0;for(let x=0;x<w;x++){rows[dest++]=rgba[src++];rows[dest++]=rgba[src++];rows[dest++]=rgba[src++];src++;}}
+ const packed=new Uint8Array(await new Response(new Blob([rows]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+ const ihdr=new Uint8Array(13),view=new DataView(ihdr.buffer);view.setUint32(0,w);view.setUint32(4,h);ihdr[8]=8;ihdr[9]=2;
+ return new Blob([new Uint8Array([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',packed),chunk('IEND',new Uint8Array())],{type:'image/png'});
+}
+async function exportSlide(index){
+ if(!assetsReady||!approved.checked||!captures[device.value][index]||busy)return;
+ busy=true;refresh();try{const canvas=document.createElement('canvas');draw(canvas,index,false);const blob=await rgbPng(canvas),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`en-US_${device.value}_${String(index+1).padStart(2,'0')}-${slides[index][0]}.png`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);message('Exported opaque RGB PNG. Inspect the downloaded file before uploading to App Store Connect.');}catch(error){message('Export failed: '+error.message+'. Serve this page through the local server; do not use file://.',true);}finally{busy=false;refresh();}
+}
+slides.forEach((slide,index)=>{const card=document.createElement('article'),title=document.createElement('h2'),canvas=document.createElement('canvas'),footer=document.createElement('footer'),label=document.createElement('label'),input=document.createElement('input'),status=document.createElement('div'),button=document.createElement('button');title.textContent=String(index+1).padStart(2,'0')+' · '+slide[0];canvas.setAttribute('aria-label',slide[1].replace('\n',' ')+' — draft composition');label.className='upload';label.textContent='Choose native capture';input.type='file';input.accept='image/png,image/jpeg';input.addEventListener('change',event=>selectFile(event,index));label.append(input);status.className='status';status.setAttribute('role','status');button.textContent='Export screenshot PNG';button.disabled=true;button.addEventListener('click',()=>exportSlide(index));footer.append(label,status,button);card.append(title,canvas,footer);gallery.append(card);cards.push({canvas,input,status,button});});
+device.addEventListener('change',()=>{approved.checked=false;refresh();});approved.addEventListener('change',refresh);refresh();
+Promise.all([imageFrom('branding/seensnap-mark-gold.png'),imageFrom('artwork/scenedna-background.png'),document.fonts.load('700 88px Instrument'),document.fonts.load('400 31px Instrument')]).then(([logo,background,bold,regular])=>{if(!bold.length||!regular.length)throw new Error('The included Instrument Sans fonts could not load; check the local server and fonts folder.');assets.logo=logo;assets.background=background;assetsReady=true;refresh();message('Brand assets loaded. Choose genuine native screenshots; no capture is supplied by this draft.');}).catch(error=>message(error.message,true));
+</script>
+</html>

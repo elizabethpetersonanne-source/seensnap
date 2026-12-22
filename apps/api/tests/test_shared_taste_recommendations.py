@@ -1,3 +1,4 @@
+from test_ai_consent import grant_concierge
 """Exercise selected titles across surfaces, not just explanation wording."""
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -104,6 +105,7 @@ def test_concierge_ranks_all_five_by_taste_when_request_relevance_ties(db, monke
     reviewed = review(monkeypatch)
     for user, expected in zip(users, (range(100, 110), range(110, 120))):
         constraints = own_list(db, user, choices)
+        grant_concierge(db, user.id)
         result = retrieval.retrieve(db, user_id=user.id, constraints=constraints,
             suggested_names=[], context=concierge.PersonalContext())
         assert len(result.title_ids) == 5
@@ -120,6 +122,7 @@ def test_concierge_explicit_request_relevance_beats_personal_style(db, monkeypat
     choices[1].metadata_raw = {**choices[1].metadata_raw, "original_language": "fr"}
     db.commit()
     reviewed = review(monkeypatch, {str(choices[-1].id): 99})
+    grant_concierge(db, users[0].id)
     result = retrieval.retrieve(db, user_id=users[0].id, constraints=constraints,
         suggested_names=[], context=concierge.PersonalContext())
     assert result.title_ids[0] == choices[-1].id
@@ -133,6 +136,7 @@ def test_similarity_request_filters_subject_only_candidates_and_rechecks_anchor_
     constraints.like_anchors = [favorites[0].title]
     constraints.anchor_title_ids = [str(favorites[0].id)]
     reviewed = review(monkeypatch)
+    grant_concierge(db, users[0].id)
     result = retrieval.retrieve(db, user_id=users[0].id, constraints=constraints,
         suggested_names=[], context=concierge.PersonalContext())
     assert len(result.title_ids) == 5
@@ -154,6 +158,7 @@ def test_unknown_similarity_evidence_is_retryable_not_false_exhaustion(db, monke
     constraints.anchor_title_ids = [str(favorites[0].id)]
     monkeypatch.setattr(style, "_classify", lambda payloads: {"titles": []})
     reviewed = review(monkeypatch)
+    grant_concierge(db, users[0].id)
     result = retrieval.retrieve(db, user_id=users[0].id, constraints=constraints,
         suggested_names=[], context=concierge.PersonalContext())
     assert not result.title_ids and not result.exhausted

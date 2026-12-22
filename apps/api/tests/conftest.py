@@ -42,6 +42,8 @@ def db():
     names = {
         "users",
         "auth_identities",
+        "account_eligibility",
+        "concierge_consents",
         "user_follows",
         "blocks",
         "teams",
@@ -79,6 +81,7 @@ def db():
         "concierge_decisions",
         "concierge_requests",
         "entitlement_grants",
+        "billing_sync_states",
         "concierge_allowance_entries",
         "discovery_decisions",
         "discovery_sessions",

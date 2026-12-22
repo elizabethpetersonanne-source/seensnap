@@ -15,7 +15,8 @@ def summary(service, entries):
     env = {item["name"]: item for item in container.get("env", [])}
     # Explicit public config allowlist; never dump the full service environment.
     public = ("SEENSNAP_RELEASE_COMMIT", "CONCIERGE_AI_PROVIDER", "CONCIERGE_AI_MODEL",
-              "CONCIERGE_AI_LOCATION", "BILLING_ENABLED", "BETA_PREMIUM_AUTO_GRANT")
+              "CONCIERGE_AI_LOCATION", "BILLING_ENABLED", "BETA_PREMIUM_AUTO_GRANT",
+              "AGE_ELIGIBILITY_ENFORCED", "MODERATION_IMAGE_PROVIDER", "MODERATION_IMAGE_PROJECT")
     config = {name: env.get(name, {}).get("value", "secret reference" if
               env.get(name, {}).get("valueFrom") else "unset; code default applies") for name in public}
     credentials = {name: bool(env.get(name, {}).get("value") or env.get(name, {}).get("valueFrom"))
@@ -46,7 +47,8 @@ def summary(service, entries):
             "notes": "Read-only. Configuration presence is not purchase verification. Timings are the latest available sample, not device rendering or a controlled benchmark."}
 
 
-def main():
+def serving_service():
+    """Read only the single serving revision, never an unpromoted template."""
     project = rollout.cloud(PROJECT, "projects", "describe", PROJECT)
     rollout.require(str(project.get("projectNumber")) == rollout.PROJECT_NUMBER, "Unexpected project.")
     service = rollout.describe_service(PROJECT)
@@ -56,6 +58,11 @@ def main():
     # The service template could describe an unpromoted candidate. Report the
     # immutable revision actually serving users instead.
     service = {**service, "spec": {"template": {"spec": revision["spec"]}}}
+    return service, revisions
+
+
+def main():
+    service, revisions = serving_service()
     # Cloud Run request logs only; no application prompts or account payloads.
     revision_filter = " OR ".join(f'resource.labels.revision_name="{name}"' for name in revisions)
     query = (f'resource.type="cloud_run_revision" AND resource.labels.service_name="{rollout.SERVICE}" '

@@ -1,4 +1,5 @@
 """Live acceptance regressions: strict duration wording and empty results."""
+from test_ai_consent import grant_concierge, consent_user
 from uuid import uuid4
 
 import pytest
@@ -46,17 +47,19 @@ def test_negated_or_non_duration_words_do_not_create_a_runtime_filter():
     assert explicit_runtime_bounds("Movies under 90 dollars from the 90s") == {}
 
 
-def test_followup_duration_is_exact_even_when_model_omits_it(monkeypatch):
+def test_followup_duration_is_exact_even_when_model_omits_it(db, monkeypatch):
+    user = consent_user(db); grant_concierge(db, user.id)
     monkeypatch.setattr(concierge, "_call_configured_model", lambda *a, **kw: {"updates": {}})
     current = concierge.ConciergeConstraints(runtime_max=120, genres=["comedy"], required_providers=["netflix"])
-    strict = refine_constraints(None, current, "Actually under 90 minutes", [])
+    strict = refine_constraints(db, current, "Actually under 90 minutes", [], user_id=user.id)
     assert strict.runtime_max == 89
     assert strict.genres == ["comedy"] and strict.required_providers == ["netflix"]
-    inclusive = refine_constraints(None, strict, "Up to 90 minutes is fine", [])
+    inclusive = refine_constraints(db, strict, "Up to 90 minutes is fine", [], user_id=user.id)
     assert inclusive.runtime_max == 90 and current.runtime_max == 120
 
 
-def test_empty_result_does_not_repeat_unverified_model_selection_claim(monkeypatch):
+def test_empty_result_does_not_repeat_unverified_model_selection_claim(db, monkeypatch):
+    user = consent_user(db); grant_concierge(db, user.id)
     monkeypatch.setattr(concierge.settings, "concierge_ai_provider", "vertex")
     monkeypatch.setattr(concierge, "build_personal_context", lambda *a: concierge.PersonalContext())
     monkeypatch.setattr(concierge, "_call_configured_model", lambda *a, **kw: {
@@ -64,6 +67,6 @@ def test_empty_result_does_not_repeat_unverified_model_selection_claim(monkeypat
         "rationale": "Selected these titles from your highly-rated favorites.",
     })
     monkeypatch.setattr(concierge, "_retrieve_candidates", lambda *a, **kw: concierge.RetrievalResult([], True))
-    result = concierge.resolve_concierge_decision(None, uuid4(), "Help me choose from one of my saved lists.")
+    result = concierge.resolve_concierge_decision(db, user.id, "Help me choose from one of my saved lists.")
     assert result.status == "empty" and result.status_detail == "needs_list_selection"
     assert result.title_ids == [] and result.rationale == ""

@@ -1,0 +1,76 @@
+name: Render App Store layouts from verified native captures
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful native capture workflow run ID
+        required: true
+        type: string
+      expected_capture_sha:
+        description: Exact 40-character commit recorded in capture-manifest.json
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: app-store-artwork-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate explicit source capture request
+        id: request
+        env:
+          REQUEST_RUN: ${{ inputs.source_run }}
+          REQUEST_SHA: ${{ inputs.expected_capture_sha }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          request = {'source_run': os.environ['REQUEST_RUN'], 'expected_capture_sha': os.environ['REQUEST_SHA']}
+          run = str(request['source_run'])
+          sha = request['expected_capture_sha']
+          if not re.fullmatch(r'[1-9][0-9]{0,19}', run) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+              raise SystemExit('Request must name an exact existing capture run and source commit.')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'run_id={run}\nsource_sha={sha}\n')
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: seensnap-native-captures
+          path: native-captures
+          run-id: ${{ steps.request.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Validate original screenshots before installing browser
+        run: |
+          node docs/app-store-assets/render-native-captures.cjs \
+            --captures native-captures --validate-only \
+            --expected-source-commit '${{ steps.request.outputs.source_sha }}'
+      - name: Install renderer
+        run: |
+          npm install --prefix /tmp/seensnap-render playwright@1.58.2
+          /tmp/seensnap-render/node_modules/.bin/playwright install --with-deps chromium
+      - name: Frame unchanged native screenshots with current layout
+        env:
+          NODE_PATH: /tmp/seensnap-render/node_modules
+        run: |
+          node docs/app-store-assets/render-native-captures.cjs \
+            --captures native-captures --output app-store-artwork \
+            --expected-source-commit '${{ steps.request.outputs.source_sha }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seensnap-app-store-artwork
+          path: app-store-artwork
+          if-no-files-found: error
+          retention-days: 14

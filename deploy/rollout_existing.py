@@ -7,6 +7,7 @@ unless --apply is supplied. Never reads Secret Manager payloads or changes IAM.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import re
 import subprocess
@@ -25,6 +26,9 @@ REQUIRED_ROUTES = {
     "/api/v1/auth/google": "post",
     "/api/v1/auth/apple": "post",
     "/api/v1/auth/deletion-requirements": "get",
+    "/api/v1/auth/me": "get",
+    "/api/v1/auth/eligibility": "post",
+    "/api/v1/me/concierge/consent": "put",
     "/api/v1/billing/config": "get",
     "/api/v1/billing/sync": "post",
     "/api/v1/me/stories": "get",
@@ -44,6 +48,10 @@ REQUIRED_ROUTES = {
     "/api/v1/titles/recommendations/feed": "get",
     "/api/v1/notifications/{notification_id}/open": "post",
     "/api/v1/social/posts/{post_id}": "get",
+    "/api/v1/social/reports": "post",
+    "/api/v1/social/users/{user_id}/block": "put",
+    "/api/v1/me/avatar": "post",
+    "/api/v1/teams/{team_id}/image": "post",
 }
 
 
@@ -241,8 +249,129 @@ def google_ios_config(client_id):
     return {"GOOGLE_OAUTH_IOS_CLIENT_ID": client_id}
 
 
-def rollout(project, before, job, commit, image_repo, instance, reuse=None, concierge_override=None, google_ios_client_id=None):
+def safety_config(age_enforced=None, image_provider=None, image_project=None):
+    """Only approved non-billing flags; never accepts arbitrary env names."""
+    result = {}
+    if age_enforced is not None:
+        require(age_enforced in {"true", "false"}, "Age eligibility enforcement must be true or false.")
+        result["AGE_ELIGIBILITY_ENFORCED"] = age_enforced
+    require(bool(image_provider) == bool(image_project), "Supply photo provider and project together.")
+    if image_provider:
+        require(image_provider == "vision", "Only the disclosed Google Cloud Vision photo provider is supported.")
+        require(re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", image_project), "Use an exact Google Cloud project ID for photo checks.")
+        result.update(MODERATION_IMAGE_PROVIDER=image_provider, MODERATION_IMAGE_PROJECT=image_project)
+    return result
+
+
+def verify_photo_api_enabled(project, safety_env):
+    if safety_env.get("MODERATION_IMAGE_PROVIDER") != "vision":
+        return
+    enabled = command("gcloud", "services", "list", "--enabled",
+        "--filter=config.name=vision.googleapis.com", "--format=value(config.name)",
+        f"--project={project}", "--quiet")
+    require(enabled == "vision.googleapis.com",
+            "Cloud Vision is not enabled in the verified project. An authorized operator must enable it before photo configuration; this script does not enable services or change IAM.")
+
+
+def verify_preserved_configuration(before, candidate, requested_env, image):
+    """Verify config in memory; never emit environment values or secret refs."""
+    original = copy.deepcopy(before["spec"]["template"]["spec"])
+    updated = copy.deepcopy(candidate["spec"]["template"]["spec"])
+    require(len(original.get("containers", [])) == len(updated.get("containers", [])) == 1,
+            "Candidate container configuration changed unexpectedly.")
+    old_container, new_container = original["containers"][0], updated["containers"][0]
+    # Cloud Run may generate a name on the Revision while leaving it absent
+    # from the Service template. With one container, omission is unambiguous.
+    # Normalize only that representation difference in these comparison copies;
+    # two explicit names (or an invalid name) must still compare exactly.
+    if ("name" in old_container) != ("name" in new_container):
+        named = old_container if "name" in old_container else new_container
+        name = named["name"]
+        if isinstance(name, str) and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", name):
+            named.pop("name")
+    old_env = {entry["name"]: entry for entry in old_container.pop("env", [])}
+    new_env = {entry["name"]: entry for entry in new_container.pop("env", [])}
+    require(all(new_env.get(key) == {"name": key, "value": value} for key, value in requested_env.items()),
+            "Candidate configuration did not match the requested update.")
+    for key in requested_env:
+        old_env.pop(key, None)
+        new_env.pop(key, None)
+    require(old_env == new_env,
+            "Unrequested environment or secret configuration changed. Stop before traffic promotion.")
+    require(new_container.pop("image", None) == image, "Candidate image does not match the reviewed immutable build.")
+    old_container.pop("image", None)
+    require(original == updated,
+            "Runtime configuration changed (including concurrency, service identity, resources, or networking). Stop before traffic promotion.")
+    # gcloud may update descriptive client metadata; it must not alter Cloud
+    # SQL attachments, VPC routing, autoscaling, or other revision settings.
+    generated = {"client.knative.dev/user-image", "client.knative.dev/nonce",
+        "run.googleapis.com/client-name", "run.googleapis.com/client-version", "run.googleapis.com/operation-id",
+        "serving.knative.dev/creator", "serving.knative.dev/lastModifier",
+        "run.googleapis.com/creator", "run.googleapis.com/lastModifier", "run.googleapis.com/startupProbeType"}
+    def annotations(resource):
+        return {key: value for key, value in resource["spec"]["template"].get("metadata", {}).get("annotations", {}).items() if key not in generated}
+    require(annotations(before) == annotations(candidate),
+            "Candidate revision settings changed unexpectedly. Stop before traffic promotion.")
+    for key in ("run.googleapis.com/ingress", "run.googleapis.com/ingress-status",
+                "run.googleapis.com/default-url-disabled", "run.googleapis.com/invoker-iam-disabled",
+                "run.googleapis.com/custom-audiences"):
+        prior = before.get("metadata", {}).get("annotations", {}).get(key)
+        after = candidate.get("metadata", {}).get("annotations", {}).get(key)
+        require(prior == after, "Service ingress or access configuration changed. Stop before traffic promotion.")
+
+
+def verify_serving_baseline(project, service, requested_env_names):
+    """An unrelated unpromoted revision must not become an implicit baseline.
+
+The service template can point at a tagged candidate while users still reach an
+older revision. Only explicitly requested env names and the source marker may
+differ; the reviewed image will replace the previous image in the same repo.
+"""
+    allocations = traffic(service)
+    require(len(allocations) == 1, "Review split traffic before selecting a deployment configuration baseline.")
+    serving_name = next(iter(allocations))
+    revision = cloud(project, "run", "revisions", "describe", serving_name, f"--region={REGION}")
+    require(revision.get("metadata", {}).get("name") == serving_name,
+            "Serving revision response does not match the traffic allocation.")
+    require(revision.get("metadata", {}).get("labels", {}).get("serving.knative.dev/service", SERVICE) == SERVICE,
+            "Serving revision belongs to a different API service.")
+    baseline = copy.deepcopy(service)
+    baseline["spec"]["template"] = {
+        "spec": revision["spec"],
+        "metadata": {"annotations": revision.get("metadata", {}).get("annotations", {})},
+    }
+    serving_containers = revision["spec"].get("containers", [])
+    desired_containers = service["spec"]["template"]["spec"].get("containers", [])
+    require(len(serving_containers) == len(desired_containers) == 1,
+            "Serving and desired revisions must each have one API container.")
+    desired_image = desired_containers[0]["image"]
+    def repository(image):
+        return image.split("@")[0].split(":")[0]
+    require(repository(serving_containers[0]["image"]) == repository(desired_image),
+            "Unpromoted template uses a different image repository. Inspect it before rollout.")
+    desired_env = {entry["name"]: entry for entry in desired_containers[0].get("env", [])}
+    acknowledged = {}
+    for key in set(requested_env_names) | {"SEENSNAP_RELEASE_COMMIT"}:
+        if key in desired_env:
+            require("value" in desired_env[key] and "valueFrom" not in desired_env[key],
+                    "Requested public configuration is an unexpected secret reference. Inspect it before rollout.")
+            acknowledged[key] = desired_env[key]["value"]
+    verify_preserved_configuration(baseline, service, acknowledged, desired_image)
+
+
+def rollout(project, before, job, commit, image_repo, instance, reuse=None, concierge_override=None, google_ios_client_id=None,
+            safety_override=None, candidate_only=False, compatible_clients_ready=False):
     native_auth_env = google_ios_config(google_ios_client_id)
+    safety_env = safety_override or {}
+    require(set(safety_env) <= {"AGE_ELIGIBILITY_ENFORCED", "MODERATION_IMAGE_PROVIDER", "MODERATION_IMAGE_PROJECT"},
+            "Only age and photo safety settings can be changed by this option.")
+    require(not safety_env.get("MODERATION_IMAGE_PROJECT") or safety_env["MODERATION_IMAGE_PROJECT"] == project,
+            "Photo moderation must use the verified SeenSnap Google Cloud project.")
+    env_before = {item["name"]: item.get("value") for item in before["spec"]["template"]["spec"]["containers"][0].get("env", [])}
+    age_enforced = safety_env.get("AGE_ELIGIBILITY_ENFORCED", env_before.get("AGE_ELIGIBILITY_ENFORCED", "false"))
+    require(age_enforced in {"true", "false"}, "Set an explicit public age enforcement flag before rollout.")
+    require(candidate_only or age_enforced != "true" or compatible_clients_ready,
+            "Strict age enforcement requires available compatible native/web clients. Use --candidate-only for acceptance, or --compatible-clients-ready after verifying availability.")
     suffix = f"beta-{commit[:10]}-{int(time.time())}"
     revision = f"{SERVICE}-{suffix}"
     tag = suffix
@@ -282,15 +411,13 @@ def rollout(project, before, job, commit, image_repo, instance, reuse=None, conc
     cloud_action(project, "run", "jobs", "execute", JOB, f"--region={REGION}", "--wait")
     require(describe_service(project)["spec"] == before["spec"], "Service changed during migration. Stop and inspect before deployment.")
     print("Deploying a revision with no production traffic; existing settings are retained.", flush=True)
-    requested_env = {**(concierge_override or {}), **native_auth_env}
+    requested_env = {**(concierge_override or {}), **native_auth_env, **safety_env}
     release_env = {**requested_env, "SEENSNAP_RELEASE_COMMIT": backend_commit}
     overrides = ["--update-env-vars=" + ",".join(f"{key}={value}" for key, value in sorted(release_env.items()))]
     cloud_action(project, "run", "deploy", SERVICE, f"--region={REGION}", f"--image={image}",
           "--no-traffic", f"--tag={tag}", f"--revision-suffix={suffix}", *overrides)
     candidate = describe_service(project)
-    if requested_env:
-        configured = {e["name"]: e.get("value") for e in candidate["spec"]["template"]["spec"]["containers"][0].get("env", [])}
-        require(all(configured.get(k) == v for k, v in requested_env.items()), "Candidate configuration did not match the requested update.")
+    verify_preserved_configuration(before, candidate, release_env, image)
     if native_auth_env:
         def web_client(service):
             return next((e for e in service["spec"]["template"]["spec"]["containers"][0].get("env", [])
@@ -304,6 +431,17 @@ def rollout(project, before, job, commit, image_repo, instance, reuse=None, conc
     require(tagged_url, "No URL found for the exact candidate revision.")
     probe(tagged_url)
     require(describe_service(project)["spec"] == candidate["spec"], "Service changed during checks. Stop before traffic promotion.")
+    if candidate_only:
+        print("Candidate checks passed. Existing production traffic is unchanged; live account/device acceptance is still required.", flush=True)
+        print(json.dumps({"backend_commit": backend_commit, "rollout_commit": commit,
+            "build_id": build_id, "revision": revision, "image": image,
+            "candidate_api_base_url": tagged_url.rstrip("/") + "/api/v1",
+            "migration": "completed", "structural_checks": "passed", "promotion": "not performed",
+            "traffic": old_traffic, "age_eligibility_enforced_on_candidate": age_enforced == "true",
+            "live_concierge_photo_and_device_acceptance": "still required",
+            "promotion_gate": "Compatible native/web clients must be available and signed-in acceptance recorded before routing users here.",
+            "netlify_production": "unchanged"}, indent=2))
+        return
     print("Structural API checks passed; switching traffic to the exact checked revision.", flush=True)
     cloud_action(project, "run", "services", "update-traffic", SERVICE, f"--region={REGION}",
           f"--to-revisions={revision}=100")
@@ -327,7 +465,14 @@ def main():
     parser.add_argument("--concierge-model", help="Explicit Vertex model update on the new revision only")
     parser.add_argument("--concierge-location", help="Vertex endpoint location for --concierge-model (for example us)")
     parser.add_argument("--google-ios-client-id", help="Public iOS Google OAuth client ID; update and verify on the candidate revision only")
+    parser.add_argument("--candidate-only", action="store_true", help="With --apply: back up, migrate and check a tagged revision, then stop without changing production traffic")
+    parser.add_argument("--age-eligibility-enforced", choices=("true", "false"), help="Explicit age-gate setting; true is required for public launch")
+    parser.add_argument("--moderation-image-provider", choices=("vision",), help="Configure the already enabled Google Cloud Vision photo service; does not enable APIs or change IAM")
+    parser.add_argument("--moderation-image-project", help="Exact existing SeenSnap project ID for photo safety checks")
+    parser.add_argument("--compatible-clients-ready", action="store_true", help="Confirm compatible native/web clients are already available before promoting strict age enforcement")
     args = parser.parse_args()
+    require(not args.candidate_only or args.apply, "--candidate-only requires --apply; omit both for a read-only preflight.")
+    safety_override = safety_config(args.age_eligibility_enforced, args.moderation_image_provider, args.moderation_image_project)
     google_ios_config(args.google_ios_client_id)
     require(bool(args.concierge_model) == bool(args.concierge_location), "Supply --concierge-model and --concierge-location together.")
     concierge_override = None
@@ -343,17 +488,24 @@ def main():
     project_data = cloud(PROJECT_NUMBER, "projects", "describe", PROJECT_NUMBER)
     require(str(project_data["projectNumber"]) == PROJECT_NUMBER, "Unexpected Google Cloud project.")
     project = project_data["projectId"]
+    require(not safety_override.get("MODERATION_IMAGE_PROJECT") or safety_override["MODERATION_IMAGE_PROJECT"] == project,
+            "Photo moderation must use the verified SeenSnap Google Cloud project.")
     print("Reading the existing API service.", flush=True)
     service = describe_service(project)
     print("Reading the existing migration job.", flush=True)
     job = describe_job(project)
+    print("Comparing the desired template with the revision actually serving users.", flush=True)
+    verify_serving_baseline(project, service,
+        set(safety_override) | set(concierge_override or {}) | set(google_ios_config(args.google_ios_client_id)))
     image_repo, instance = validate(service, job, project, concierge_override=concierge_override)
+    verify_photo_api_enabled(project, safety_override)
     print(f"Preflight passed: project={project}, service={SERVICE}, commit={commit}", flush=True)
     print("Configuration presence checked only; provider credentials/model access still require a live account test.", flush=True)
     reuse = reusable_build(project, commit, image_repo, args.reuse_build, args.build_commit) if args.reuse_build else None
     if args.apply:
         rollout(project, service, job, commit, image_repo, instance, reuse=reuse, concierge_override=concierge_override,
-                google_ios_client_id=args.google_ios_client_id)
+                google_ios_client_id=args.google_ios_client_id, safety_override=safety_override,
+                candidate_only=args.candidate_only, compatible_clients_ready=args.compatible_clients_ready)
     else:
         print("Read-only check complete. No cloud resources changed. Use --apply --expected-commit <reviewed SHA> to deploy.")
 
