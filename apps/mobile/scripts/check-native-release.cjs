@@ -11,6 +11,11 @@ function checkRelease(env, options = {}) {
     if (api.protocol !== 'https:' || !api.pathname.endsWith('/api/v1') || ['localhost', '127.0.0.1'].includes(api.hostname)) throw new Error();
   } catch { failures.push('Set an HTTPS EXPO_PUBLIC_API_BASE_URL ending in /api/v1.'); }
   if (env.EXPO_PUBLIC_ENABLE_DEV_AUTH === 'true') failures.push('Test sign-in must be disabled in release builds.');
+  const appleKey = env.EXPO_PUBLIC_REVENUECAT_APPLE_KEY;
+  if ((appleKey || env.SEENSNAP_REQUIRE_APPLE_PURCHASES === 'true' || env.EAS_BUILD_PROFILE === 'testflight')
+      && !/^appl_[A-Za-z0-9_-]{20,60}$/.test(appleKey || '')) {
+    failures.push('Use only the public RevenueCat Apple SDK key in EXPO_PUBLIC_REVENUECAT_APPLE_KEY.');
+  }
   if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || "")) failures.push('Set EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID so existing Google users can sign in. Use an iOS OAuth client, not a web client.');
   if (config.ios.bundleIdentifier !== 'com.seensnap.app') failures.push('Bundle ID must match the registered Apple app.');
   const nativeInfoPlist = options.nativeInfoPlist ?? fs.readFileSync(path.join(__dirname, '../ios/SeenSnap/Info.plist'), 'utf8');

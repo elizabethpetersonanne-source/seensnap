@@ -36,6 +36,15 @@
       "env": {
         "EXPO_PUBLIC_API_BASE_URL": "https://beta-d38fff39cf-1797541115---seensnap-api-staging-7znwtd6zta-uc.a.run.app/api/v1"
       }
+    },
+    "billing-device": {
+      "extends": "testflight",
+      "distribution": "internal",
+      "autoIncrement": false,
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://billing-sandbox---seensnap-api-staging-7znwtd6zta-uc.a.run.app/api/v1",
+        "SEENSNAP_REQUIRE_APPLE_PURCHASES": "true"
+      }
     }
   },
   "submit": {

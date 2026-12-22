@@ -20,6 +20,24 @@ test('release preflight refuses missing identity, development auth, and insecure
   assert.ok(checkRelease({...env, EXPO_PUBLIC_API_BASE_URL: 'http://localhost:8000/api/v1'}).length);
 });
 
+test('billing builds fail closed on missing, Test Store or server keys without leaking the value', () => {
+  const { checkRelease } = require('../scripts/check-native-release.cjs');
+  const { testflight, 'billing-device': device } = require('../eas.json').build;
+  assert.equal(device.distribution, 'internal');
+  assert.equal(device.extends, 'testflight');
+  assert.equal(testflight.environment, 'preview');
+  assert.notEqual(device.env.EXPO_PUBLIC_API_BASE_URL, testflight.env.EXPO_PUBLIC_API_BASE_URL);
+  for (const profile of [device.env, {EAS_BUILD_PROFILE:'testflight'}]) {
+    const env = {...testflight.env, ...profile, EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID:'ios.apps.googleusercontent.com'};
+    for (const key of ['', 'sk_' + 's'.repeat(28), 'test_' + 't'.repeat(28)]) {
+      const errors = checkRelease({...env, EXPO_PUBLIC_REVENUECAT_APPLE_KEY:key});
+      assert.ok(errors.some(message => message.includes('REVENUECAT')));
+      if (key) assert.ok(!errors.join('').includes(key));
+    }
+    assert.deepEqual(checkRelease({...env, EXPO_PUBLIC_REVENUECAT_APPLE_KEY:'appl_' + 'a'.repeat(27)}), []);
+  }
+});
+
 test('a rejected startup font load still opens the app instead of spinning forever', async () => {
   let fontResult = [false, null];
   const mocks = Object.fromEntries([
