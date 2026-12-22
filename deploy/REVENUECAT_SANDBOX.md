@@ -43,6 +43,39 @@ or production allocation should change. The helper checks health, a database
 read, a rejected unauthenticated webhook and an authenticated synthetic TEST.
 These do not validate the provider key or customer entitlements.
 
+## December 22 — verified delivery and internal iPhone build
+
+- Saved **SeenSnap iOS Sandbox**, active for only the SeenSnap App Store app,
+  sandbox only, 11 subscription event types. The first RevenueCat test could
+  not connect. After the tagged health endpoint returned the expected k1-w1
+  revision, the next dashboard TEST for `app8109ca8e23` returned **HTTP 200**
+  with `{"received":true}`. No provider lookup runs on TEST; check signed-in
+  restore, actual purchase delivery and cold-start reliability separately.
+- RevenueCat showed valid in-app purchase credentials and original-account
+  ownership on restore. Both SKUs were linked to an entitlement. The separate
+  App Store Connect catalog key was absent, so RevenueCat could not check
+  store status. No purchase, production webhook, public sales, tester
+  enablement, backend promotion or App Store submission was performed here.
+- Install **only** [EAS billing-device 04575dcb](https://expo.dev/accounts/lizzy456/projects/seensnap/builds/04575dcb-3ff1-47b1-844e-acee3da6ecfd)
+  from reviewed source `7e2834105cecbfc9d9d9e1cab95493112a453467`. The
+  internal build succeeded with preview settings. It is also **1.0.0 (7)**;
+  the older candidate-device and TestFlight-profile builds with that number
+  point elsewhere. This is an ad-hoc installation, replacing the same bundle
+  on the enrolled phone; do not submit this archive to Apple.
+- Inspected the IPA (21,128,119 bytes; SHA-256
+  `06fe6df18185a1ae0f03731db5b574bea8c6c8bfc0b6bb89f16d63119d8fc3c6`):
+  `com.seensnap.app`, team `7Z8CYNB749`, exactly the same single device as
+  the verified December 17 archive, no enterprise or debug entitlement,
+  OTA updates disabled. The compiled bundle contains the billing-sandbox
+  URL, not the stable or December 17 URLs. Public Apple SDK key format,
+  Google iOS identifier, Restore purchases and test ID label were present.
+  This is static inspection, not an on-device result.
+- **Next: start at the device check in step 2 below; skip rebuilding.** Use
+  a new dedicated SeenSnap Free account. In Settings → SeenSnap Premium,
+  check the purchase buttons are absent. Test Restore purchases with an
+  Apple sandbox tester. Keep the account ID on-device for the private
+  operator prompt. For step 3, use the reviewed full source SHA above.
+
 ## After the synthetic TEST passes
 
 1. In RevenueCat > Integrations > Webhooks use the returned billing-sandbox
